@@ -18,6 +18,8 @@ local DIVIDER_Y = 32
 local MAX_WINDOW_HEIGHT_INCREASE = 280
 local WINDOW_EDGE_PADDING = 4
 local DESCRIPTION_LINE_HEIGHT = 15
+local STACKED_CONTROL_GAP = 6
+local STACKED_ROW_BOTTOM_PADDING = 5
 local CONTROL_WIDTH = 150
 local CONTROL_RIGHT_INSET = 12
 local SCROLL_STEP = 42
@@ -120,12 +122,20 @@ end
 
 local function rowTextLayout(setting, width, showDetails)
     local title = setting.definition.name or setting:getId()
-    local availableWidth = math.max(0, width - CONTROL_WIDTH - CONTROL_RIGHT_INSET - 16)
+    local inlineWidth = math.max(1, width - CONTROL_WIDTH - CONTROL_RIGHT_INSET - 16)
+    local fullWidth = math.max(1, width - 20)
     local descriptionLines = 0
+    local controlBelow = false
     if setting.definition.description and showDetails then
-        descriptionLines = descriptionLineCount(setting.definition.description, math.max(1, availableWidth))
+        local inlineLines = descriptionLineCount(setting.definition.description, inlineWidth)
+        controlBelow = inlineLines >= 3
+        if controlBelow then
+            descriptionLines = descriptionLineCount(setting.definition.description, fullWidth)
+        else
+            descriptionLines = inlineLines
+        end
     end
-    return title, availableWidth, descriptionLines
+    return title, controlBelow and fullWidth or inlineWidth, descriptionLines, controlBelow
 end
 
 local function matchesSearch(setting, searchTerm)
@@ -144,6 +154,17 @@ local function compactRowHeight(setting)
     return setting.definition.type == "CHECKBOX"
         and COMPACT_ROW_HEIGHT
         or COMPACT_CONTROL_ROW_HEIGHT
+end
+
+local function settingRowHeight(setting, descriptionLines, controlBelow, showDetails)
+    if not showDetails then
+        return compactRowHeight(setting)
+    end
+    if controlBelow then
+        return 25 + descriptionLines * DESCRIPTION_LINE_HEIGHT
+            + STACKED_CONTROL_GAP + 32 + STACKED_ROW_BOTTOM_PADDING
+    end
+    return ROW_BASE_HEIGHT + math.max(0, descriptionLines - 1) * DESCRIPTION_LINE_HEIGHT
 end
 
 local function addRowBackground(parent, state, index, y, width, height)
@@ -179,7 +200,9 @@ local function renderCheckbox(parent, setting, manager, y, width, state)
         TITLE_COLOUR
     )
 
-    local controlY = y + math.floor((state.rowHeight - 32) / 2)
+    local controlY = state.controlBelow
+        and (y + 25 + state.descriptionLines * DESCRIPTION_LINE_HEIGHT + STACKED_CONTROL_GAP)
+        or (y + math.floor((state.rowHeight - 32) / 2))
     local control = place(state, ui.Check.new(parent), ROW_X, controlY)
     control:SetSize(math.max(0, width - CONTROL_RIGHT_INSET), 32)
     control.stylesheetID = id.StyleSheet.CHECKBOX_DEFAULT_RIGHT_ALIGNED
@@ -503,12 +526,11 @@ end
 
 local function renderSetting(parent, setting, manager, index, y, width, state)
     local definition = setting.definition
-    local title, textWidth, descriptionLines = rowTextLayout(setting, width, state.showDetails)
-    local rowHeight = not state.showDetails
-        and compactRowHeight(setting)
-        or ROW_BASE_HEIGHT + math.max(0, descriptionLines - 1) * DESCRIPTION_LINE_HEIGHT
+    local title, textWidth, descriptionLines, controlBelow = rowTextLayout(setting, width, state.showDetails)
+    local rowHeight = settingRowHeight(setting, descriptionLines, controlBelow, state.showDetails)
     state.rowHeight = rowHeight
     state.descriptionLines = descriptionLines
+    state.controlBelow = controlBelow
     addRowBackground(parent, state, index, y, width, rowHeight)
 
     if definition.type == "CHECKBOX" then
@@ -516,9 +538,13 @@ local function renderSetting(parent, setting, manager, index, y, width, state)
         return rowHeight
     end
 
-    local controlX = ROW_X + width - CONTROL_WIDTH - CONTROL_RIGHT_INSET
-    local controlY = y + math.floor((rowHeight - 32) / 2)
-    local controlWidth = CONTROL_WIDTH
+    local controlX = controlBelow
+        and (ROW_X + 10)
+        or (ROW_X + width - CONTROL_WIDTH - CONTROL_RIGHT_INSET)
+    local controlY = controlBelow
+        and (y + 25 + descriptionLines * DESCRIPTION_LINE_HEIGHT + STACKED_CONTROL_GAP)
+        or (y + math.floor((rowHeight - 32) / 2))
+    local controlWidth = controlBelow and math.max(1, width - 20) or CONTROL_WIDTH
     addText(
         parent,
         state,
@@ -578,10 +604,8 @@ end
 local function measureContentHeight(settings, width, startY, showDetails)
     local y = startY
     for _, setting in ipairs(settings) do
-        local _, _, descriptionLines = rowTextLayout(setting, width, showDetails)
-        local rowHeight = not showDetails
-            and compactRowHeight(setting)
-            or ROW_BASE_HEIGHT + math.max(0, descriptionLines - 1) * DESCRIPTION_LINE_HEIGHT
+        local _, _, descriptionLines, controlBelow = rowTextLayout(setting, width, showDetails)
+        local rowHeight = settingRowHeight(setting, descriptionLines, controlBelow, showDetails)
         y = y + rowHeight + ROW_GAP
     end
     return y

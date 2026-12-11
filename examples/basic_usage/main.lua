@@ -85,6 +85,16 @@ settings:register({
     position = 5,
 })
 
+settings:register({
+    id = "long_description_mode",
+    name = "Long Description Type",
+    description = "This three-line description demonstrates the stacked control layout.<br>When a description needs three or more lines beside its control, it uses the full row width.<br>The dropdown moves below the description so both remain easy to read.",
+    type = Config.Type.DROPDOWN,
+    options = { "Inline", "Below" },
+    default = "Below",
+    position = 6,
+})
+
 settings:onChange(function(settingId, newValue)
     print("Setting changed:", settingId, newValue)
 end)
