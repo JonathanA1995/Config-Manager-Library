@@ -95,6 +95,33 @@ settings:register({
     position = 6,
 })
 
+settings:register({
+    id = "jumping_slider",
+    name = "Jumping Slider Type",
+    description = "An integer slider that moves in steps of 10.",
+    type = Config.Type.SLIDER,
+    valueType = Config.ValueType.INT,
+    min = 0,
+    max = 100,
+    step = 10,
+    default = 50,
+    showValues = true,
+    position = 7,
+})
+
+settings:register({
+    id = "free_range_slider",
+    name = "Free Range Slider Type",
+    description = "A fine-grained slider; omitting step gives it a 0.001 range resolution.",
+    type = Config.Type.SLIDER,
+    valueType = Config.ValueType.FLOAT,
+    min = 0,
+    max = 1,
+    default = 0.5,
+    showButtons = true,
+    position = 8,
+})
+
 settings:onChange(function(settingId, newValue)
     print("Setting changed:", settingId, newValue)
 end)

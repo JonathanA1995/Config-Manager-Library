@@ -1,8 +1,10 @@
 local Validation = {}
+local SliderValues = require("modules/slider_values")
 
 local SUPPORTED_SETTING_TYPES = {
     INPUT = true,
     DROPDOWN = true,
+    SLIDER = true,
     CHECKBOX = true,
     COLOUR = true,
     FONT = true,
@@ -299,6 +301,39 @@ function Validation.definition(definition)
         if not ok then
             return nil, errorMessage
         end
+    elseif kind == "SLIDER" then
+        if not NUMERIC_VALUE_TYPES[definition.valueType] then
+            return nil, "SLIDER requires valueType INT, FLOAT, or DOUBLE"
+        end
+        if definition.showValues ~= nil and type(definition.showValues) ~= "boolean" then
+            return nil, "SLIDER showValues must be a boolean"
+        end
+        if definition.showButtons ~= nil and type(definition.showButtons) ~= "boolean" then
+            return nil, "SLIDER showButtons must be a boolean"
+        end
+        if definition.min == nil or definition.max == nil then
+            return nil, "SLIDER requires min and max values"
+        end
+        normalized.valueType = definition.valueType
+        normalized.showValues = definition.showValues == true
+        normalized.showButtons = definition.showButtons ~= false
+        if definition.step ~= nil
+            and (not isFinite(definition.step) or definition.step <= 0) then
+            return nil, "SLIDER step must be a finite number greater than zero"
+        end
+    end
+    if definition.showInput ~= nil then
+        return nil, "showInput is no longer supported"
+    end
+    if kind ~= "SLIDER" and (definition.showValues ~= nil or definition.showButtons ~= nil) then
+        return nil, "showValues and showButtons are only supported for SLIDER settings"
+    end
+    if definition.step ~= nil and kind ~= "SLIDER" then
+        return nil, "step is only supported for SLIDER settings"
+    end
+    if kind == "SLIDER" and definition.valueType == "INT"
+        and definition.step ~= nil and definition.step % 1 ~= 0 then
+        return nil, "INT slider step must be a whole number"
     end
 
     local hasInputOptions = definition.sensitive ~= nil
@@ -398,6 +433,14 @@ function Validation.definition(definition)
     if hasRange and not NUMERIC_VALUE_TYPES[normalized.valueType] then
         return nil, "min and max are only supported for numeric values"
     end
+    if kind == "SLIDER" then
+        if normalized.min >= normalized.max then
+            return nil, "SLIDER max must be greater than min"
+        end
+        if normalized.step ~= nil and normalized.step > normalized.max - normalized.min then
+            return nil, "SLIDER step must not be greater than its range"
+        end
+    end
     local ok, err = Validation.value(normalized, normalized.default)
     if not ok then
         return nil, "invalid default for '" .. normalized.id .. "': " .. err
@@ -473,6 +516,19 @@ function Validation.value(definition, value)
         end
         if definition.max ~= nil and value > definition.max then
             return false, "must be at most " .. tostring(definition.max)
+        end
+    end
+    if kind == "SLIDER" then
+        local _, _, _, _, _, sliderError = SliderValues.toUiRange(definition, value)
+        if sliderError then
+            return false, sliderError
+        end
+    end
+    if kind == "SLIDER" and definition.step ~= nil and value ~= definition.max then
+        local position = (value - definition.min) / definition.step
+        local nearest = math.floor(position + 0.5)
+        if math.abs(position - nearest) > 1e-8 * math.max(1, math.abs(position)) then
+            return false, "must match the slider step"
         end
     end
     if kind == "INPUT" and valueType == "STRING" then

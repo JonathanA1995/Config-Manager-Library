@@ -7,6 +7,7 @@ local ConfigLibrary = {}
 ConfigLibrary.Type = {
     INPUT = "INPUT",
     DROPDOWN = "DROPDOWN",
+    SLIDER = "SLIDER",
     CHECKBOX = "CHECKBOX",
     COLOUR = "COLOUR",
     FONT = "FONT",

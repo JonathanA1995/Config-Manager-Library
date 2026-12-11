@@ -1,5 +1,17 @@
 local Renderers = {}
 local Validation = require("modules/validation")
+local SliderValues = require("modules/slider_values")
+local SliderDrag = require("modules/slider_drag")
+local SliderButtons = require("modules/slider_buttons")
+local SliderLabels = require("modules/slider_labels")
+
+local SLIDER_HEIGHT = 50
+local SLIDER_COMPACT_HEIGHT = 32
+local SLIDER_BUTTON_WIDTH = 16
+local SLIDER_BUTTON_HEIGHT = 16
+local SLIDER_BUTTON_GAP = 4
+local SLIDER_BUTTON_INSET = 8
+local SLIDER_LABEL_COLOUR = Vector4.new(219 / 255, 207 / 255, 199 / 255, 1.0)
 
 local function copyTable(source)
     local result = {}
@@ -27,7 +39,11 @@ function Renderers.createSettingBox(parent, definition, setting, context, index)
     local width = layout.width or parent.width or 360
     local hasTitle = type(definition.name) == "string" and definition.name ~= ""
     local hasDescription = type(definition.description) == "string" and definition.description ~= ""
-    local height = layout.height or (hasDescription and 82 or 58)
+    local isSlider = definition.type == "SLIDER"
+    local sliderHeight = definition.showValues == true and SLIDER_HEIGHT or SLIDER_COMPACT_HEIGHT
+    local sliderBoxHeight = sliderHeight + 50
+    local height = layout.height or (hasDescription and (isSlider and sliderBoxHeight or 82)
+        or (isSlider and (sliderHeight + 38) or 58))
     local spacing = layout.spacing or 7
 
     local box = uiApi.GroupBox.new(parent)
@@ -62,7 +78,7 @@ function Renderers.createSettingBox(parent, definition, setting, context, index)
     controlLayout.x = controlLayout.x or 8
     controlLayout.y = controlLayout.y or top
     controlLayout.width = controlLayout.width or width - 16
-    controlLayout.height = controlLayout.height or 28
+    controlLayout.height = controlLayout.height or (isSlider and sliderHeight or 28)
     settingContext.controlLayout = controlLayout
 
     return box, settingContext, true
@@ -145,6 +161,96 @@ local function renderInput(parent, setting, context, initialValue)
         control.content = tostring(value)
     end)
     return cleanupControl(control, event, hook, unsubscribe)
+end
+
+local function renderSlider(parent, setting, context)
+    local uiApi = uiFor(context)
+    assert(type(uiApi) == "table" and uiApi.Slider, "RS3 ui.Slider is unavailable")
+
+    local control = uiApi.Slider.new(parent)
+    applyLayout(control, parent, context)
+    local definition = setting.definition
+    local sliderHeight = definition.showValues == true and SLIDER_HEIGHT or SLIDER_COMPACT_HEIGHT
+    control:SetHeight(math.max(sliderHeight, control.height or 0))
+    control.stylesheetID = controlStyle(context, id.StyleSheet.SLIDER_DEFAULT)
+    local showButtons = definition.showButtons ~= false
+    local totalWidth = control.width
+    local controlX = control.x
+    local controlY = control.y
+    local buttonSpace = showButtons and (SLIDER_BUTTON_WIDTH * 2 + SLIDER_BUTTON_GAP * 2) or 0
+    local sliderX = controlX + (showButtons and (SLIDER_BUTTON_WIDTH + SLIDER_BUTTON_GAP) or 0)
+    local sliderWidth = math.max(1, totalWidth - buttonSpace)
+    control:SetPos(sliderX, controlY)
+    control:SetWidth(sliderWidth)
+
+    local minValue, maxValue, currentValue, scale, increment, err =
+        SliderValues.toUiRange(definition, setting:get())
+    assert(not err, err)
+    assert(control:Setup(minValue, maxValue, currentValue, scale, increment),
+        "could not configure slider '" .. setting:getId() .. "'")
+    if definition.step == nil and control.notchSprite then
+        control.notchSprite.alpha = 0
+    end
+    SliderLabels.configure(control, definition.showValues,
+        context.descriptionColour or SLIDER_LABEL_COLOUR)
+
+    local buttonCleanups = {}
+    if showButtons then
+        local buttonY = controlY + math.floor((control.height - SLIDER_BUTTON_HEIGHT) / 2)
+        local function addStepButton(x, direction, suffix)
+            local buttonHook = hookId(setting) .. "_" .. suffix
+            local button, cleanupButton = SliderButtons.create(uiApi, parent,
+                direction, buttonHook, function()
+                setting:set(SliderValues.adjust(definition, setting:get(), direction))
+            end)
+            button:SetPos(x, buttonY)
+            buttonCleanups[#buttonCleanups + 1] = cleanupButton
+        end
+        addStepButton(controlX + SLIDER_BUTTON_INSET,
+            -1, "decrease")
+        addStepButton(control.x + sliderWidth + SLIDER_BUTTON_GAP - SLIDER_BUTTON_INSET,
+            1, "increase")
+    end
+
+    local event = uiApi.Hook.ONSELECTIONCHANGED
+    local hook = hookId(setting)
+    local changingFromSlider = false
+    local refreshDrag
+    local function updateSetting(value)
+        changingFromSlider = true
+        local ok = setting:set(value)
+        changingFromSlider = false
+        local _, _, savedValue = SliderValues.toUiRange(setting.definition, setting:get())
+        control:SetValue(savedValue, false)
+        SliderLabels.configure(control, definition.showValues,
+            context.descriptionColour or SLIDER_LABEL_COLOUR)
+        if refreshDrag then refreshDrag() end
+        return ok
+    end
+    control:Subscribe(event, hook, function(component, entryId, selectedStatus)
+        if selectedStatus == 0 then return end
+        local rawValue = entryId or component.value
+        local value = SliderValues.fromUiValue(rawValue, scale)
+        updateSetting(value)
+    end)
+    local unbindDrag
+    unbindDrag, refreshDrag = SliderDrag.bind(uiApi, parent, control, definition,
+        updateSetting, hookId(setting))
+
+    local unsubscribe = setting:subscribe(function(value)
+        if changingFromSlider then return end
+        local _, _, savedValue = SliderValues.toUiRange(setting.definition, value)
+        control:SetValue(savedValue, false)
+        SliderLabels.configure(control, definition.showValues,
+            context.descriptionColour or SLIDER_LABEL_COLOUR)
+        if refreshDrag then refreshDrag() end
+    end)
+    local cleanup = cleanupControl(control, event, hook, unsubscribe)
+    return function()
+        unbindDrag()
+        cleanup()
+        for _, cleanupButton in ipairs(buttonCleanups) do cleanupButton() end
+    end
 end
 
 local function renderCheckbox(parent, setting, context)
@@ -283,6 +389,7 @@ Renderers.default = {
         return renderInput(parent, setting, context, tostring(setting:get()))
     end,
     DROPDOWN = renderDropdown,
+    SLIDER = renderSlider,
     CHECKBOX = renderCheckbox,
     COLOUR = renderColour,
     FONT = renderFont,

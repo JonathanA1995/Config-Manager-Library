@@ -3,6 +3,10 @@ local Localization = require("modules/localization")
 local FancyButton = require("modules/fancy_button")
 local AnchoredTooltip = require("modules/anchored_tooltip")
 local ColourPicker = require("modules/colour_picker")
+local SliderValues = require("modules/slider_values")
+local SliderDrag = require("modules/slider_drag")
+local SliderButtons = require("modules/slider_buttons")
+local SliderLabels = require("modules/slider_labels")
 
 local SettingsUI = {}
 local scrollTo
@@ -19,7 +23,14 @@ local MAX_WINDOW_HEIGHT_INCREASE = 280
 local WINDOW_EDGE_PADDING = 4
 local DESCRIPTION_LINE_HEIGHT = 15
 local STACKED_CONTROL_GAP = 6
+local SLIDER_DESCRIPTION_GAP = 0
 local STACKED_ROW_BOTTOM_PADDING = 5
+local SLIDER_CONTROL_HEIGHT = 50
+local SLIDER_COMPACT_CONTROL_HEIGHT = 32
+local SLIDER_BUTTON_WIDTH = 16
+local SLIDER_BUTTON_HEIGHT = 16
+local SLIDER_BUTTON_GAP = 4
+local SLIDER_BUTTON_INSET = 8
 local CONTROL_WIDTH = 150
 local CONTROL_RIGHT_INSET = 12
 local SCROLL_STEP = 42
@@ -125,10 +136,10 @@ local function rowTextLayout(setting, width, showDetails)
     local inlineWidth = math.max(1, width - CONTROL_WIDTH - CONTROL_RIGHT_INSET - 16)
     local fullWidth = math.max(1, width - 20)
     local descriptionLines = 0
-    local controlBelow = false
+    local controlBelow = setting.definition.type == "SLIDER"
     if setting.definition.description and showDetails then
         local inlineLines = descriptionLineCount(setting.definition.description, inlineWidth)
-        controlBelow = inlineLines >= 3
+        controlBelow = controlBelow or inlineLines >= 3
         if controlBelow then
             descriptionLines = descriptionLineCount(setting.definition.description, fullWidth)
         else
@@ -150,7 +161,21 @@ local function matchesSearch(setting, searchTerm)
     return searchable:find(searchTerm, 1, true) ~= nil
 end
 
+local function sliderControlHeight(definition)
+    return definition.showValues == true
+        and SLIDER_CONTROL_HEIGHT
+        or SLIDER_COMPACT_CONTROL_HEIGHT
+end
+
+local function settingControlGap(definition)
+    return definition.type == "SLIDER" and SLIDER_DESCRIPTION_GAP or STACKED_CONTROL_GAP
+end
+
 local function compactRowHeight(setting)
+    if setting.definition.type == "SLIDER" then
+        return 25 + settingControlGap(setting.definition) + sliderControlHeight(setting.definition)
+            + STACKED_ROW_BOTTOM_PADDING
+    end
     return setting.definition.type == "CHECKBOX"
         and COMPACT_ROW_HEIGHT
         or COMPACT_CONTROL_ROW_HEIGHT
@@ -161,8 +186,10 @@ local function settingRowHeight(setting, descriptionLines, controlBelow, showDet
         return compactRowHeight(setting)
     end
     if controlBelow then
+        local controlHeight = setting.definition.type == "SLIDER"
+            and sliderControlHeight(setting.definition) or 32
         return 25 + descriptionLines * DESCRIPTION_LINE_HEIGHT
-            + STACKED_CONTROL_GAP + 32 + STACKED_ROW_BOTTOM_PADDING
+            + settingControlGap(setting.definition) + controlHeight + STACKED_ROW_BOTTOM_PADDING
     end
     return ROW_BASE_HEIGHT + math.max(0, descriptionLines - 1) * DESCRIPTION_LINE_HEIGHT
 end
@@ -265,6 +292,102 @@ local function renderDropdown(parent, setting, manager, y, controlX, controlWidt
     end)
     trackControl(state, control, event, hook)
     local refresh = function() control:SetEntries(labels, selectedOptionIndex(options, setting:get())) end
+    state.refreshers[#state.refreshers + 1] = refresh
+    addCleanup(state, setting:subscribe(refresh))
+end
+
+local function renderSlider(parent, setting, manager, y, controlX, controlWidth, state)
+    local definition = setting.definition
+    local showButtons = definition.showButtons ~= false
+    local buttonSpace = showButtons and (SLIDER_BUTTON_WIDTH * 2 + SLIDER_BUTTON_GAP * 2) or 0
+    local sliderX = controlX + (showButtons and (SLIDER_BUTTON_WIDTH + SLIDER_BUTTON_GAP) or 0)
+    local sliderWidth = math.max(1, controlWidth - buttonSpace)
+    local controlHeight = sliderControlHeight(definition)
+    local control = place(state, ui.Slider.new(parent), sliderX, y)
+    control.stylesheetID = id.StyleSheet.SLIDER_DEFAULT
+    control:SetSize(sliderWidth, controlHeight)
+
+    local minValue, maxValue, currentValue, scale, increment, err =
+        SliderValues.toUiRange(definition, setting:get())
+    assert(not err, err)
+    assert(control:Setup(minValue, maxValue, currentValue, scale, increment),
+        "could not configure slider '" .. setting:getId() .. "'")
+    if definition.step == nil and control.notchSprite then
+        control.notchSprite.alpha = 0
+    end
+    local hiddenLabelColour = state.currentRow and state.currentRow.background
+        and state.currentRow.background.colour
+    SliderLabels.configure(control, definition.showValues, DESCRIPTION_COLOUR, hiddenLabelColour)
+
+    local hook = hookId(manager, setting)
+    if showButtons then
+        local buttonY = y + math.floor((controlHeight - SLIDER_BUTTON_HEIGHT) / 2)
+        local function addStepButton(x, direction, suffix)
+            local buttonHook = hook .. "_" .. suffix
+            local button, cleanup = SliderButtons.create(ui, parent, direction,
+                buttonHook, function()
+                if not state.controlsLocked then
+                    setting:set(SliderValues.adjust(definition, setting:get(), direction))
+                end
+            end)
+            place(state, button, x, buttonY)
+            addCleanup(state, cleanup)
+        end
+        addStepButton(controlX + SLIDER_BUTTON_INSET, -1, "decrease")
+        addStepButton(sliderX + sliderWidth + SLIDER_BUTTON_GAP - SLIDER_BUTTON_INSET,
+            1, "increase")
+    end
+
+    local event = ui.Hook.ONSELECTIONCHANGED
+    local changingFromSlider = false
+    local refreshDrag
+    local function updateSetting(value)
+        if state.controlsLocked then
+            local _, _, savedValue = SliderValues.toUiRange(definition, setting:get())
+            control:SetValue(savedValue, false)
+            SliderLabels.configure(control, definition.showValues, DESCRIPTION_COLOUR, hiddenLabelColour)
+            if refreshDrag then refreshDrag() end
+            return
+        end
+
+        changingFromSlider = true
+        local ok = setting:set(value)
+        changingFromSlider = false
+        local _, _, savedValue = SliderValues.toUiRange(definition, setting:get())
+        control:SetValue(savedValue, false)
+        SliderLabels.configure(control, definition.showValues, DESCRIPTION_COLOUR, hiddenLabelColour)
+        if refreshDrag then refreshDrag() end
+        return ok
+    end
+    control:Subscribe(event, hook, function(component, entryId, selectedStatus)
+        if selectedStatus == 0 then return end
+        local rawValue = entryId or component.value
+        local value = SliderValues.fromUiValue(rawValue, scale)
+        updateSetting(value)
+    end)
+    local dragCleanup
+    dragCleanup, refreshDrag = SliderDrag.bind(ui, parent, control, setting.definition,
+        updateSetting, hookId(manager, setting), function(surface, x, surfaceY)
+            local y = surfaceY + state.scrollY
+            state.positions[surface] = { x = x, y = y }
+            local row = state.currentRow
+            if row then
+                if not row.localPositions[surface] then
+                    row.components[#row.components + 1] = surface
+                end
+                row.localPositions[surface] = { x = x, y = y - row.baseY }
+            end
+        end)
+    addCleanup(state, dragCleanup)
+    trackControl(state, control, event, hook)
+
+    local refresh = function(value)
+        if changingFromSlider then return end
+        local _, _, savedValue = SliderValues.toUiRange(definition, value)
+        control:SetValue(savedValue, false)
+        SliderLabels.configure(control, definition.showValues, DESCRIPTION_COLOUR, hiddenLabelColour)
+        if refreshDrag then refreshDrag() end
+    end
     state.refreshers[#state.refreshers + 1] = refresh
     addCleanup(state, setting:subscribe(refresh))
 end
@@ -542,7 +665,7 @@ local function renderSetting(parent, setting, manager, index, y, width, state)
         and (ROW_X + 10)
         or (ROW_X + width - CONTROL_WIDTH - CONTROL_RIGHT_INSET)
     local controlY = controlBelow
-        and (y + 25 + descriptionLines * DESCRIPTION_LINE_HEIGHT + STACKED_CONTROL_GAP)
+        and (y + 25 + descriptionLines * DESCRIPTION_LINE_HEIGHT + settingControlGap(definition))
         or (y + math.floor((rowHeight - 32) / 2))
     local controlWidth = controlBelow and math.max(1, width - 20) or CONTROL_WIDTH
     addText(
@@ -577,6 +700,8 @@ local function renderSetting(parent, setting, manager, index, y, width, state)
         renderDropdown(parent, setting, manager, controlY, controlX, controlWidth, state, fonts)
     elseif definition.type == "COLOUR" then
         renderColour(parent, setting, manager, controlY, controlX, controlWidth, state)
+    elseif definition.type == "SLIDER" then
+        renderSlider(parent, setting, manager, controlY, controlX, controlWidth, state)
     elseif definition.type == "CUSTOM" then
         local renderer = definition.render or (manager.renderers and manager.renderers.CUSTOM)
         if type(renderer) == "function" then
