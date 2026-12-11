@@ -97,18 +97,25 @@ end
 
 local function descriptionLineCount(description, textWidth)
     local charactersPerLine = math.max(24, math.floor(textWidth / 5.5))
-    local lineCount = 1
-    local lineLength = 0
-    for word in description:gmatch("%S+") do
-        local wordLength = #word
-        if lineLength > 0 and lineLength + 1 + wordLength > charactersPerLine then
-            lineCount = lineCount + 1
-            lineLength = wordLength
-        else
-            lineLength = lineLength + (lineLength > 0 and 1 or 0) + wordLength
+    local lineCount = 0
+    local explicitLines = description:gsub("<[Bb][Rr]%s*/?>", "\n")
+
+    for explicitLine in (explicitLines .. "\n"):gmatch("(.-)\n") do
+        local lineLength = 0
+        local wrappedLines = 1
+        for word in explicitLine:gmatch("%S+") do
+            local wordLength = #word
+            if lineLength > 0 and lineLength + 1 + wordLength > charactersPerLine then
+                wrappedLines = wrappedLines + 1
+                lineLength = wordLength
+            else
+                lineLength = lineLength + (lineLength > 0 and 1 or 0) + wordLength
+            end
         end
+        lineCount = lineCount + wrappedLines
     end
-    return lineCount
+
+    return math.max(1, lineCount)
 end
 
 local function rowTextLayout(setting, width, showDetails)
