@@ -93,20 +93,6 @@ end
 
 local function setControlsLocked(state, locked)
     state.controlsLocked = locked == true
-    for _, entry in ipairs(state.interactiveControls) do
-        pcall(function()
-            entry.component.enabled = not state.controlsLocked
-        end)
-        if state.controlsLocked and entry.component.isDropdown then
-            entry.dropdownMaxVisibleEntries = entry.component.dropdownMaxVisibleEntries
-            pcall(function() entry.component.dropdownMaxVisibleEntries = 0 end)
-        elseif not state.controlsLocked and entry.dropdownMaxVisibleEntries ~= nil then
-            pcall(function()
-                entry.component.dropdownMaxVisibleEntries = entry.dropdownMaxVisibleEntries
-            end)
-            entry.dropdownMaxVisibleEntries = nil
-        end
-    end
 end
 
 local function descriptionLineCount(description, textWidth)
