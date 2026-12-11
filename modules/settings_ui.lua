@@ -7,9 +7,9 @@ local SliderValues = require("modules/slider_values")
 local SliderDrag = require("modules/slider_drag")
 local SliderButtons = require("modules/slider_buttons")
 local SliderLabels = require("modules/slider_labels")
+local NativeScroll = require("modules/native_scroll")
 
 local SettingsUI = {}
-local scrollTo
 
 local ROW_GAP = 0
 local ROW_BASE_HEIGHT = 46
@@ -35,7 +35,7 @@ local CONTROL_WIDTH = 150
 local CONTROL_RIGHT_INSET = 12
 local SCROLL_STEP = 42
 local ROW_X = 0
-local SCROLLBAR_GUTTER = 8
+local SCROLLBAR_GUTTER = 18
 
 local ROW_COLOURS = {
     Vector4.new(46 / 255, 40 / 255, 37 / 255, 1.0),
@@ -43,8 +43,6 @@ local ROW_COLOURS = {
 }
 local TITLE_COLOUR = Vector4.new(180 / 255, 160 / 255, 146 / 255, 1.0)
 local DESCRIPTION_COLOUR = Vector4.new(219 / 255, 207 / 255, 199 / 255, 1.0)
-local SCROLL_TRACK_COLOUR = Vector4.new(32 / 255, 28 / 255, 26 / 255, 1.0)
-local SCROLL_THUMB_COLOUR = Vector4.new(180 / 255, 160 / 255, 146 / 255, 1.0)
 local DIVIDER_COLOURS = {
     Vector4.new(0x74 / 255, 0x5D / 255, 0x39 / 255, 1.0),
     Vector4.new(0x9A / 255, 0x7E / 255, 0x4E / 255, 1.0),
@@ -58,23 +56,11 @@ end
 
 local function place(state, component, x, y)
     state.created[#state.created + 1] = component
-    state.positions[component] = { x = x, y = y }
     if state.currentRow then
         state.currentRow.components[#state.currentRow.components + 1] = component
         state.currentRow.localPositions[component] = { x = x, y = y - state.currentRow.baseY }
     end
-    component:SetPos(x, y - state.scrollY)
-    if state.scrollEvent and state.scrollHook then
-        pcall(function()
-            component:Subscribe(state.scrollEvent, state.scrollHook, function(_, delta)
-                scrollTo(state, state.scrollY + delta * SCROLL_STEP)
-                return false
-            end)
-        end)
-        addCleanup(state, function()
-            pcall(function() component:Unsubscribe(state.scrollEvent, state.scrollHook) end)
-        end)
-    end
+    component:SetPos(x, y)
     return component
 end
 
@@ -368,8 +354,7 @@ local function renderSlider(parent, setting, manager, y, controlX, controlWidth,
     local dragCleanup
     dragCleanup, refreshDrag = SliderDrag.bind(ui, parent, control, setting.definition,
         updateSetting, hookId(manager, setting), function(surface, x, surfaceY)
-            local y = surfaceY + state.scrollY
-            state.positions[surface] = { x = x, y = y }
+            local y = surfaceY
             local row = state.currentRow
             if row then
                 if not row.localPositions[surface] then
@@ -515,7 +500,7 @@ local function renderInput(parent, setting, manager, y, controlX, controlWidth, 
                 maskedGlyphs[index] = place(state, glyph, controlX + 8, y)
                 addCleanup(state, function() glyph:Destroy() end)
             end
-            glyph:SetPos(controlX + 8 + math.floor(prefixWidth), y - state.scrollY)
+            glyph:SetPos(controlX + 8 + math.floor(prefixWidth), y)
             glyph.content = "*"
             glyph.hidden = false
         end
@@ -1194,80 +1179,21 @@ local function addSettingsToolbar(parent, manager, state, onDetailsToggle)
         detailsTooltip)
 end
 
-scrollTo = function(state, position)
-    state.scrollY = math.max(0, math.min(state.maxScroll, math.floor(position)))
-    for component, original in pairs(state.positions) do
-        pcall(function() component:SetPos(original.x, original.y - state.scrollY) end)
-    end
-
-    if state.scrollThumb then
-        local travel = math.max(0, state.viewportHeight - state.thumbHeight)
-        local thumbY = state.maxScroll > 0
-            and math.floor(state.scrollY / state.maxScroll * travel)
-            or 0
-        pcall(function() state.scrollThumb:SetPos(state.scrollbarX, state.contentStartY + thumbY) end)
-    end
-end
-
 local function addScrollbar(parent, manager, state)
-    local trackWidth = 5
-    state.scrollbarX = state.parentWidth - trackWidth - 2
-    state.scrollTrack = ui.Rectangle.new(parent)
-    state.scrollTrack:SetPos(state.scrollbarX, state.contentStartY)
-    state.scrollTrack:SetSize(trackWidth, state.viewportHeight)
-    state.scrollTrack.colour = SCROLL_TRACK_COLOUR
-    state.scrollTrack.fill = true
-
-    local hook = "configlib_scroll_" .. manager.id
-    local event = ui.Hook.ONSCROLLWHEEL
-    parent:Subscribe(event, hook, function(_, delta)
-        if state.maxScroll <= 0 then return true end
-        scrollTo(state, state.scrollY + delta * SCROLL_STEP)
-        return false
-    end)
-
-    state.scrollTrack:Subscribe(ui.Hook.ONCLICK, hook .. "_track", function(_, _, yPosition)
-        local ratio = math.max(0, math.min(state.viewportHeight, yPosition)) / state.viewportHeight
-        scrollTo(state, state.maxScroll * ratio)
-        return false
-    end)
-    state.scrollTrack:Subscribe(event, hook, function(_, delta)
-        if state.maxScroll <= 0 then return true end
-        scrollTo(state, state.scrollY + delta * SCROLL_STEP)
-        return false
-    end)
-
-    state.scrollThumb = ui.Rectangle.new(parent)
-    state.scrollThumb.colour = SCROLL_THUMB_COLOUR
-    state.scrollThumb.fill = true
-    state.scrollThumb:Subscribe(event, hook, function(_, delta)
-        if state.maxScroll <= 0 then return true end
-        scrollTo(state, state.scrollY + delta * SCROLL_STEP)
-        return false
-    end)
-    state.updateScrollbar = function()
-        local visible = manager.alwaysShowScrollbar or state.maxScroll > 0
-        state.scrollTrack.hidden = not visible
-        state.scrollThumb.hidden = not visible
-        local contentHeight = math.max(1, state.contentHeight - state.contentStartY)
-        state.thumbHeight = state.maxScroll > 0
-            and math.min(state.viewportHeight, math.max(24,
-                math.floor(state.viewportHeight * state.viewportHeight / contentHeight)))
-            or state.viewportHeight
-        state.scrollTrack:SetSize(trackWidth, state.viewportHeight)
-        state.scrollThumb:SetSize(trackWidth, state.thumbHeight)
-        scrollTo(state, state.scrollY)
-    end
-    state.updateScrollbar()
-
-    state.scrollCleanup = function()
-        pcall(function() parent:Unsubscribe(event, hook) end)
-        pcall(function() state.scrollTrack:Unsubscribe(ui.Hook.ONCLICK, hook .. "_track") end)
-        pcall(function() state.scrollTrack:Unsubscribe(event, hook) end)
-        pcall(function() state.scrollTrack:Destroy() end)
-        pcall(function() state.scrollThumb:Unsubscribe(event, hook) end)
-        pcall(function() state.scrollThumb:Destroy() end)
-    end
+    state.scrollbarX = state.parentWidth - 16
+    state.scroll = NativeScroll.new(parent, {
+        x = 0,
+        y = state.contentStartY,
+        width = state.width,
+        height = state.viewportHeight,
+        contentWidth = state.width,
+        barX = state.scrollbarX,
+        alwaysShow = manager.alwaysShowScrollbar,
+        scrollStep = SCROLL_STEP,
+        hook = "configlib_scroll_" .. manager.id,
+    })
+    state.content = state.scroll.content
+    addCleanup(state, function() state.scroll:Destroy() end)
 end
 
 function SettingsUI.render(parent, manager, options, onModeChange, onClose)
@@ -1275,20 +1201,13 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
     local settings = manager:getSettings()
     local state = {
         created = {},
-        positions = {},
         cleanups = {},
         interactiveControls = {},
         refreshers = {},
         rows = {},
         locale = Localization.get(),
-        scrollY = 0,
-        maxScroll = 0,
         compactMode = manager._compactMode,
         showDetails = manager._showDetails,
-        scrollHook = "configlib_scroll_" .. manager.id,
-        scrollEvent = ui.Hook.ONSCROLLWHEEL,
-        scrollbarX = 0,
-        thumbHeight = 0,
     }
     local settingsPanelId = id and id.Component
         and id.Component.PLUGIN_HUB_PARENT_MANAGE_SETTINGS__SETTINGS
@@ -1306,15 +1225,16 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
     local contentHeight = measureContentHeight(
         settings,
         state.width,
-        state.contentStartY,
+        0,
         state.showDetails
     )
-    local showScrollbar = manager.alwaysShowScrollbar or contentHeight > state.parentHeight
+    local showScrollbar = manager.alwaysShowScrollbar or contentHeight > state.viewportHeight
     if showScrollbar then
         state.width = math.max(0, state.width - SCROLLBAR_GUTTER)
     end
+    addScrollbar(parent, manager, state)
 
-    local y = state.contentStartY
+    local y = 0
     for index, setting in ipairs(settings) do
         local row = {
             setting = setting,
@@ -1324,7 +1244,7 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
         }
         state.rows[#state.rows + 1] = row
         state.currentRow = row
-        row.height = renderSetting(parent, setting, manager, index, y, state.width, state)
+        row.height = renderSetting(state.content, setting, manager, index, y, state.width, state)
         state.currentRow = nil
         y = y + row.height + ROW_GAP
     end
@@ -1337,11 +1257,12 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
     emptyState.isShadowed = true
     emptyState.alignHorizontal = ui.AlignMode.CENTRE
     emptyState.alignVertical = ui.AlignMode.CENTRE
+    emptyState.clickthrough = true
     emptyState.hidden = true
     addCleanup(state, function() emptyState:Destroy() end)
 
     state.applyFilters = function()
-        local rowY = state.contentStartY
+        local rowY = 0
         local visibleIndex = 0
         for _, row in ipairs(state.rows) do
             row.visible = matchesSearch(row.setting, manager._searchTerm)
@@ -1358,8 +1279,7 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
                     local localPosition = row.localPositions[component]
                     local x = localPosition.x
                     local componentY = rowY + localPosition.y
-                    state.positions[component] = { x = x, y = componentY }
-                    pcall(function() component:SetPos(x, componentY - state.scrollY) end)
+                    pcall(function() component:SetPos(x, componentY) end)
                 end
             end
 
@@ -1371,14 +1291,7 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
         local searchTerm = manager._searchTerm or ""
         emptyState.content = string.format(state.locale.noSettingsFound, searchTerm)
         emptyState.hidden = searchTerm == "" or visibleIndex > 0
-        state.contentHeight = rowY
-        state.maxScroll = math.max(0, rowY - (state.contentStartY + state.viewportHeight))
-        state.scrollY = math.min(state.scrollY, state.maxScroll)
-        if state.updateScrollbar then
-            state.updateScrollbar()
-        else
-            scrollTo(state, state.scrollY)
-        end
+        state.scroll:SetContentHeight(rowY)
     end
     state.refreshValues = function()
         for _, refresh in ipairs(state.refreshers) do
@@ -1387,16 +1300,12 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
     end
 
     state.applyFilters()
-    addScrollbar(parent, manager, state)
     if not state.compactMode then
         addSettingsToolbar(parent, manager, state, onModeChange)
     end
     addHeaderButtons(parent, manager, state, onModeChange, onClose)
 
     return function()
-        if state.scrollCleanup then
-            state.scrollCleanup()
-        end
         for index = #state.cleanups, 1, -1 do
             pcall(state.cleanups[index])
         end
