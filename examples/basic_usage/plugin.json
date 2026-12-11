@@ -1,0 +1,10 @@
+{
+  "name": "ConfigManager Example",
+  "version": "1.0.0",
+  "requiredDependencies": {},
+  "optionalDependencies": {},
+  "requiredPermissions": [],
+  "optionalPermissions": [],
+  "hasSettingsIcon": true,
+  "hasRibbonIcon": false
+}

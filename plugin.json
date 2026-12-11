@@ -1,0 +1,10 @@
+{
+  "name": "ConfigManager Library",
+  "version": "1.0.0",
+  "requiredDependencies": {},
+  "optionalDependencies": {},
+  "requiredPermissions": [],
+  "optionalPermissions": [],
+  "hasSettingsIcon": false,
+  "hasRibbonIcon": false
+}

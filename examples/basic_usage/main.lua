@@ -1,0 +1,77 @@
+-- The build bundles ConfigLibrary modules into this plugin so it owns its UI
+-- components, SettingsLayerReady event, and PersistentDB access.
+local Config = require("modules/config_library")
+
+local settings = Config.create({
+    id = "example_plugin",
+    name = "ConfigManager Example",
+})
+
+local enabled = settings:register({
+    id = "enabled",
+    name = "Checkbox Type",
+    description = "A Boolean value that can be checked or unchecked.",
+    type = Config.Type.CHECKBOX,
+    default = true,
+    onChange = function(newValue, oldValue)
+        print("Enabled changed:", oldValue, "->", newValue)
+    end,
+})
+
+settings:register({
+    id = "mode",
+    name = "Dropdown Type",
+    description = "A String value selected from three dropdown options.",
+    type = Config.Type.DROPDOWN,
+    options = { "Balanced", "Fast", "Detailed" },
+    default = "Balanced",
+    position = 1,
+})
+
+settings:register({
+    id = "refresh_rate",
+    name = "Input Type",
+    description = "An Int value constrained to values from 1 to 300.",
+    type = Config.Type.INPUT,
+    valueType = Config.ValueType.INT,
+    default = 30,
+    min = 1,
+    max = 300,
+    position = 2,
+})
+
+settings:register({
+    id = "highlight_colour",
+    name = "Colour Type",
+    description = "An RGBA colour value with channels from 0 to 1.",
+    type = Config.Type.COLOUR,
+    default = { r = 0.25, g = 0.65, b = 0.9, a = 1 },
+    position = 3,
+})
+
+settings:register({
+    id = "label_font",
+    name = "Font Type",
+    description = "A font control using the supported font names.",
+    type = Config.Type.FONT,
+    valueType = Config.ValueType.STRING,
+    default = "MUSEO_SANS_13PT_REGULAR",
+    position = 4,
+})
+
+settings:onChange(function(settingId, newValue)
+    print("Setting changed:", settingId, newValue)
+end)
+
+print("ConfigManager example plugin loaded:", enabled:get())
+
+local unsubscribeSettingsLayer, attachError = settings:attachSettingsLayer()
+if not unsubscribeSettingsLayer then
+    print(attachError)
+end
+
+function PluginShutdown()
+    settings:destroy()
+end
+
+return settings
