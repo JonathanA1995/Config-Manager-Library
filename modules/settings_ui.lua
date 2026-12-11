@@ -253,6 +253,39 @@ local function renderDropdown(parent, setting, manager, y, controlX, controlWidt
     addCleanup(state, setting:subscribe(refresh))
 end
 
+local function inputErrorMessage(definition, reason, storageFailure)
+    local messages = definition.errorMessages or {}
+    local key = "invalid"
+    local fallback = "Enter a valid " .. tostring(definition.valueType or "value"):lower() .. "."
+
+    if storageFailure then
+        key = "storage"
+        fallback = "Could not save this value."
+    elseif reason == "does not match pattern" or reason == "pattern is invalid" then
+        key = messages.regex and "regex" or "pattern"
+        fallback = "Value does not match the required pattern."
+    elseif reason and reason:match("^must be at least .- characters") then
+        key = "minLength"
+        fallback = "Value must contain at least {minLength} characters."
+    elseif reason and reason:match("^must be at most .- characters") then
+        key = "maxLength"
+        fallback = "Value must contain no more than {maxLength} characters."
+    elseif reason and reason:match("^must be at least") then
+        key = "min"
+        fallback = "Value must be at least {min}."
+    elseif reason and reason:match("^must be at most") then
+        key = "max"
+        fallback = "Value must be at most {max}."
+    end
+
+    local message = messages[key] or fallback
+    message = message:gsub("{min}", tostring(definition.min or ""))
+    message = message:gsub("{max}", tostring(definition.max or ""))
+    message = message:gsub("{minLength}", tostring(definition.minLength or ""))
+    message = message:gsub("{maxLength}", tostring(definition.maxLength or ""))
+    return message
+end
+
 local function renderInput(parent, setting, manager, y, controlX, controlWidth, state)
     local definition = setting.definition
     local valueType = definition.valueType or "STRING"
@@ -260,9 +293,98 @@ local function renderInput(parent, setting, manager, y, controlX, controlWidth, 
     control.stylesheetID = id.StyleSheet.INPUT_DEFAULT
     control:SetSize(controlWidth, 32)
     control.content = tostring(setting:get())
+    control.emptyText = definition.sensitive and "" or (definition.placeholder or "")
 
     local filter = valueType == "INT" and ui.InputFieldFilterMode.NUMERIC or ui.InputFieldFilterMode.NONE
-    control:Setup(ui.TextContentVisibilityMode.VISIBLE, filter, 0)
+    control:Setup(ui.TextContentVisibilityMode.VISIBLE, filter, definition.maxLength or 0)
+
+    local maskedGlyphs = {}
+    local maskedPlaceholder
+    if definition.sensitive then
+        -- Keep the native field editable, but hide its text drawing. The mask
+        -- below places each asterisk at the corresponding raw-text character
+        -- advance, keeping it aligned with the native caret.
+        pcall(function()
+            control.text.font = config.Font.MUSEO_SANS_13PT_REGULAR.id
+            control.text.alpha = 0
+            control.text.rgba = 0
+            control.text.colour = Vector4.new(0, 0, 0, 0)
+            control.text.shadowRGBA = 0
+            control.text.isShadowed = false
+        end)
+        pcall(function()
+            control.contentMargin = ui.Margin.new(8, 3, 8, 0)
+        end)
+        if definition.placeholder then
+            maskedPlaceholder = place(state, ui.Text.new(parent), controlX + 8, y)
+            maskedPlaceholder:SetSize(math.max(1, controlWidth - 16), 32)
+            maskedPlaceholder.font = config.Font.MUSEO_SANS_13PT_REGULAR.id
+            maskedPlaceholder.colour = DESCRIPTION_COLOUR
+            maskedPlaceholder.alignVertical = ui.AlignMode.CENTRE
+            maskedPlaceholder.maxLines = 1
+            maskedPlaceholder.isShadowed = true
+            maskedPlaceholder.clickthrough = true
+            maskedPlaceholder.content = definition.placeholder
+            maskedPlaceholder.hidden = true
+            addCleanup(state, function() maskedPlaceholder:Destroy() end)
+        end
+    end
+
+    local errorBorder = place(state, ui.Rectangle.new(parent), controlX - 1, y - 1)
+    errorBorder:SetSize(controlWidth + 2, 34)
+    errorBorder.colour = Vector4.new(0.95, 0.16, 0.12, 1)
+    errorBorder.fill = false
+    errorBorder.clickthrough = true
+    errorBorder.hidden = true
+    addCleanup(state, function() errorBorder:Destroy() end)
+
+    local errorsEnabled = definition.showErrors ~= false
+    local tooltip
+    if errorsEnabled then
+        tooltip = AnchoredTooltip.attach(control, parent, "")
+        if tooltip then addCleanup(state, function() tooltip:Destroy() end) end
+    end
+    local function showError(message)
+        errorBorder.hidden = not (errorsEnabled and message ~= nil)
+        if tooltip then tooltip:SetText(message or "") end
+    end
+    local function updateMask(value)
+        if not definition.sensitive then return end
+
+        local font = config.Font.MUSEO_SANS_13PT_REGULAR
+        local textValue = tostring(value)
+        local hasValue = textValue ~= ""
+        if maskedPlaceholder then maskedPlaceholder.hidden = hasValue end
+        local characters = {}
+        for character in textValue:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+            characters[#characters + 1] = character
+        end
+        local prefix = ""
+        for index, character in ipairs(characters) do
+            local prefixWidth = font:GetStringWidth(prefix, false)
+            prefix = prefix .. character
+            local glyph = maskedGlyphs[index]
+            if glyph == nil then
+                glyph = ui.Text.new(parent)
+                glyph:SetSize(16, 32)
+                glyph.font = font.id
+                glyph.colour = Vector4.new(0.94, 0.94, 0.94, 1)
+                glyph.alignVertical = ui.AlignMode.CENTRE
+                glyph.alignHorizontal = ui.AlignMode.TOPLEFT
+                glyph.isShadowed = true
+                glyph.clickthrough = true
+                maskedGlyphs[index] = place(state, glyph, controlX + 8, y)
+                addCleanup(state, function() glyph:Destroy() end)
+            end
+            glyph:SetPos(controlX + 8 + math.floor(prefixWidth), y - state.scrollY)
+            glyph.content = "*"
+            glyph.hidden = false
+        end
+        for index = #characters + 1, #maskedGlyphs do
+            maskedGlyphs[index].hidden = true
+        end
+    end
+    updateMask(setting:get())
 
     local hook = hookId(manager, setting)
     local event = ui.Hook.ONCONTENTCHANGED
@@ -275,17 +397,32 @@ local function renderInput(parent, setting, manager, y, controlX, controlWidth, 
             value = content
         end
 
-        if value ~= nil then
-            local ok = setting:set(value)
-            if not ok then
-                control.content = tostring(setting:get())
-            end
+        local valid, reason
+        if value == nil then
+            valid, reason = false, "invalid input"
+        else
+            valid, reason = Validation.value(definition, value)
+        end
+        if not valid then
+            updateMask(content)
+            showError(inputErrorMessage(definition, reason))
+            return
+        end
+
+        local ok, result = setting:set(value)
+        if not ok then
+            updateMask(content)
+            showError(inputErrorMessage(definition, result, true))
+        else
+            showError(nil)
         end
     end)
     trackControl(state, control, event, hook)
     local refresh = function()
         local value = setting:get()
         control.content = tostring(value)
+        updateMask(value)
+        showError(nil)
     end
     state.refreshers[#state.refreshers + 1] = refresh
     addCleanup(state, setting:subscribe(refresh))
@@ -617,16 +754,19 @@ local function addHeaderButton(parent, state, label, x, y, width, hook, callback
             pcall(function() icon.sprite = Plugin.resources[name] end)
         end
 
+        local buttonTooltip
         local hoverHook = hook .. "_icon_hover"
         local leaveHook = hook .. "_icon_leave"
         pcall(function()
             button:Subscribe(ui.Hook.ONMOUSEOVER, hoverHook, function()
                 setIcon(activeIconName or iconName)
                 setBackground(activeBackgroundName or normalBackgroundName)
+                if buttonTooltip then buttonTooltip:Show() end
             end)
             button:Subscribe(ui.Hook.ONMOUSELEAVE, leaveHook, function()
                 setIcon(iconName)
                 setBackground(normalBackgroundName)
+                if buttonTooltip then buttonTooltip:Hide() end
             end)
         end)
         addCleanup(state, function()
@@ -635,12 +775,49 @@ local function addHeaderButton(parent, state, label, x, y, width, hook, callback
         end)
 
         if tooltipText then
-            local ok, tooltip = pcall(AnchoredTooltip.attach, button, parent, tooltipText)
+            -- Header buttons sit inside the Plugin Hub panel. Mount their tooltip
+            -- at the top-level UI so the panel cannot cover it.
+            local tooltipHost = getInterfaceComponent(id.Component.TOPLEVEL_V2__ROOT)
+                or getInterfaceComponent(id.Component.TOPLEVEL_V2__GAME_AREA)
+                or parent
+            local ok, tooltip = pcall(
+                AnchoredTooltip.attach,
+                button,
+                parent,
+                tooltipText,
+                tooltipHost
+            )
             if ok and tooltip then
+                buttonTooltip = tooltip
                 addCleanup(state, function()
                     pcall(function() tooltip:Destroy() end)
                 end)
+            elseif not ok then
+                print("[ConfigLibrary] Could not attach header tooltip: " .. tostring(tooltip))
             end
+
+            -- The icon and background are sibling sprites above the native
+            -- button. Bind their hover events too so the tooltip follows the
+            -- visible part of the custom control.
+            local function bindTooltipVisual(visual, suffix)
+                if visual then
+                    local visualHook = hook .. "_tooltip_visual_" .. suffix
+                    pcall(function()
+                        visual:Subscribe(ui.Hook.ONMOUSEOVER, visualHook .. "_show", function()
+                            if buttonTooltip then buttonTooltip:Show() end
+                        end)
+                        visual:Subscribe(ui.Hook.ONMOUSELEAVE, visualHook .. "_hide", function()
+                            if buttonTooltip then buttonTooltip:Hide() end
+                        end)
+                    end)
+                    addCleanup(state, function()
+                        pcall(function() visual:Unsubscribe(ui.Hook.ONMOUSEOVER, visualHook .. "_show") end)
+                        pcall(function() visual:Unsubscribe(ui.Hook.ONMOUSELEAVE, visualHook .. "_hide") end)
+                    end)
+                end
+            end
+            bindTooltipVisual(background, "background")
+            bindTooltipVisual(icon, "icon")
         end
     end
 

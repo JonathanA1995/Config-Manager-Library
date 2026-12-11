@@ -22,6 +22,17 @@ local INPUT_VALUE_TYPES = {
     DOUBLE = true,
 }
 
+local INPUT_ERROR_MESSAGES = {
+    invalid = true,
+    regex = true,
+    pattern = true,
+    min = true,
+    max = true,
+    minLength = true,
+    maxLength = true,
+    storage = true,
+}
+
 local FONT_VALUE_TYPES = {
     INT = true,
     STRING = true,
@@ -43,6 +54,14 @@ local function isFinite(value)
         and value == value
         and value ~= math.huge
         and value ~= -math.huge
+end
+
+local function stringLength(value)
+    if type(utf8) == "table" and type(utf8.len) == "function" then
+        local ok, length = pcall(utf8.len, value)
+        if ok and length ~= nil then return length end
+    end
+    return #value
 end
 
 local function valueTypeName(value)
@@ -282,6 +301,87 @@ function Validation.definition(definition)
         end
     end
 
+    local hasInputOptions = definition.sensitive ~= nil
+        or definition.showErrors ~= nil
+        or definition.pattern ~= nil
+        or definition.regex ~= nil
+        or definition.placeholder ~= nil
+        or definition.emptyText ~= nil
+        or definition.minLength ~= nil
+        or definition.maxLength ~= nil
+        or definition.errorMessages ~= nil
+    if kind ~= "INPUT" and hasInputOptions then
+        return nil, "input options are only supported by INPUT settings"
+    end
+    if kind == "INPUT" then
+        if definition.sensitive ~= nil and type(definition.sensitive) ~= "boolean" then
+            return nil, "sensitive must be a boolean"
+        end
+        if definition.showErrors ~= nil and type(definition.showErrors) ~= "boolean" then
+            return nil, "showErrors must be a boolean"
+        end
+        if definition.pattern ~= nil and definition.regex ~= nil and definition.pattern ~= definition.regex then
+            return nil, "pattern and regex cannot contain different values"
+        end
+        normalized.pattern = definition.pattern or definition.regex
+        normalized.regex = nil
+        normalized.sensitive = definition.sensitive == true
+        normalized.showErrors = definition.showErrors ~= false
+        if definition.placeholder ~= nil and definition.emptyText ~= nil
+            and definition.placeholder ~= definition.emptyText then
+            return nil, "placeholder and emptyText cannot contain different values"
+        end
+        normalized.placeholder = definition.placeholder or definition.emptyText
+        normalized.emptyText = nil
+        if normalized.placeholder ~= nil and type(normalized.placeholder) ~= "string" then
+            return nil, "placeholder must be a string"
+        end
+        normalized.minLength = definition.minLength
+        normalized.maxLength = definition.maxLength
+        if normalized.minLength ~= nil
+            and (not isFinite(normalized.minLength) or normalized.minLength < 0
+                or normalized.minLength % 1 ~= 0) then
+            return nil, "minLength must be a non-negative integer"
+        end
+        if normalized.maxLength ~= nil
+            and (not isFinite(normalized.maxLength) or normalized.maxLength < 0
+                or normalized.maxLength % 1 ~= 0) then
+            return nil, "maxLength must be a non-negative integer"
+        end
+        if normalized.minLength ~= nil and normalized.maxLength ~= nil
+            and normalized.minLength > normalized.maxLength then
+            return nil, "minLength must not be greater than maxLength"
+        end
+        if (normalized.minLength ~= nil or normalized.maxLength ~= nil)
+            and normalized.valueType ~= "STRING" then
+            return nil, "minLength and maxLength are only supported for STRING inputs"
+        end
+        if normalized.pattern ~= nil then
+            if type(normalized.pattern) ~= "string" then
+                return nil, "pattern must be a string"
+            end
+            local ok = pcall(string.match, "", normalized.pattern)
+            if not ok then
+                return nil, "pattern must be a valid Lua pattern"
+            end
+        end
+        if definition.errorMessages ~= nil then
+            if type(definition.errorMessages) ~= "table" then
+                return nil, "errorMessages must be a table"
+            end
+            normalized.errorMessages = {}
+            for key, message in pairs(definition.errorMessages) do
+                if not INPUT_ERROR_MESSAGES[key] then
+                    return nil, "unsupported input error message '" .. tostring(key) .. "'"
+                end
+                if type(message) ~= "string" or message == "" then
+                    return nil, "errorMessages values must be non-empty strings"
+                end
+                normalized.errorMessages[key] = message
+            end
+        end
+    end
+
     if normalized.min ~= nil and not isFinite(normalized.min) then
         return nil, "min must be a finite number"
     end
@@ -373,6 +473,24 @@ function Validation.value(definition, value)
         end
         if definition.max ~= nil and value > definition.max then
             return false, "must be at most " .. tostring(definition.max)
+        end
+    end
+    if kind == "INPUT" and valueType == "STRING" then
+        local length = stringLength(value)
+        if definition.minLength ~= nil and length < definition.minLength then
+            return false, "must be at least " .. tostring(definition.minLength) .. " characters"
+        end
+        if definition.maxLength ~= nil and length > definition.maxLength then
+            return false, "must be at most " .. tostring(definition.maxLength) .. " characters"
+        end
+    end
+    if kind == "INPUT" and definition.pattern ~= nil then
+        local ok, matched = pcall(string.match, tostring(value), definition.pattern)
+        if not ok then
+            return false, "pattern is invalid"
+        end
+        if matched == nil then
+            return false, "does not match pattern"
         end
     end
     return true

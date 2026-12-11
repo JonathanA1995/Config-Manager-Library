@@ -37,7 +37,33 @@ settings:register({
     default = 30,
     min = 1,
     max = 300,
+    showErrors = true,
+    errorMessages = {
+        invalid = "Enter a whole number.",
+        min = "Enter {min} or more.",
+        max = "Enter no more than {max}.",
+    },
     position = 2,
+})
+
+settings:register({
+    id = "pattern_input",
+    name = "Pattern Input Type",
+    description = "Accepts letters and numbers only.",
+    type = Config.Type.INPUT,
+    valueType = Config.ValueType.STRING,
+    default = "Example123",
+    regex = "^[%a%d]+$",
+    placeholder = "Letters and numbers",
+    minLength = 3,
+    maxLength = 24,
+    showErrors = true,
+    errorMessages = {
+        regex = "Use letters and numbers only.",
+        minLength = "Use at least {minLength} characters.",
+        maxLength = "Use no more than {maxLength} characters.",
+    },
+    position = 3,
 })
 
 settings:register({
@@ -46,7 +72,7 @@ settings:register({
     description = "An RGBA colour value with channels from 0 to 1.",
     type = Config.Type.COLOUR,
     default = { r = 0.25, g = 0.65, b = 0.9, a = 1 },
-    position = 3,
+    position = 4,
 })
 
 settings:register({
@@ -56,7 +82,7 @@ settings:register({
     type = Config.Type.FONT,
     valueType = Config.ValueType.STRING,
     default = "MUSEO_SANS_13PT_REGULAR",
-    position = 4,
+    position = 5,
 })
 
 settings:onChange(function(settingId, newValue)
