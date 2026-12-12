@@ -55,16 +55,4 @@ local function layoutEntries(manager)
     return entries
 end
 
-local function hasOnlyGeneralSection(entries)
-    local sectionCount = 0
-    for _, entry in ipairs(entries) do
-        if entry.kind == "section" then
-            sectionCount = sectionCount + 1
-            if entry.section.id ~= "general" then return false end
-        end
-    end
-    return sectionCount == 1
-end
-
-
-return { layoutEntries = layoutEntries, hasOnlyGeneralSection = hasOnlyGeneralSection }
+return { layoutEntries = layoutEntries }

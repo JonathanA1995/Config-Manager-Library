@@ -1,12 +1,6 @@
-local Validation = require("modules/validation")
 local Localization = require("modules/localization")
 local FancyButton = require("modules/fancy_button")
 local AnchoredTooltip = require("modules/anchored_tooltip")
-local ColourPicker = require("modules/colour_picker")
-local SliderValues = require("modules/slider_values")
-local SliderDrag = require("modules/slider_drag")
-local SliderButtons = require("modules/slider_buttons")
-local SliderLabels = require("modules/slider_labels")
 local NativeScroll = require("modules/native_scroll")
 local createComponentRenderers = require("modules/settings_components").create
 
@@ -203,7 +197,6 @@ end
 
 local Layout = require("modules/settings_layout")
 local layoutEntries = Layout.layoutEntries
-local hasOnlyGeneralSection = Layout.hasOnlyGeneralSection
 
 local ComponentRenderers = createComponentRenderers({
     addCleanup = addCleanup,
@@ -248,77 +241,6 @@ local ComponentRenderers = createComponentRenderers({
 local settingRowHeight = ComponentRenderers.settingRowHeight
 local renderSectionHeader = ComponentRenderers.renderSectionHeader
 local renderSetting = ComponentRenderers.renderSetting
-local function settingHeight(setting, width, showDetails)
-    local _, _, descriptionLines, controlBelow = rowTextLayout(setting, width, showDetails)
-    return settingRowHeight(setting, descriptionLines, controlBelow, showDetails)
-end
-
-local function measureContentHeight(entries, width, showDetails, searchTerm, manager)
-    local y = 0
-    local isSearching = (searchTerm or "") ~= ""
-    local hideGeneralHeader = manager.sectionLayout == "ACCORDION"
-        and hasOnlyGeneralSection(entries)
-    if manager.sectionLayout == "TABBED" and not isSearching then
-        for _, entry in ipairs(entries) do
-            if entry.kind == "section" and entry.section.id == manager._selectedSectionId then
-                for _, setting in ipairs(entry.settings) do
-                    y = y + settingHeight(setting, width, showDetails) + ROW_GAP
-                end
-                return y
-            end
-        end
-    end
-
-    for _, entry in ipairs(entries) do
-        if entry.kind == "section" then
-            local sectionMatches = isSearching and matchesSection(entry.section, searchTerm)
-            local matchingSettings = {}
-            for _, setting in ipairs(entry.settings) do
-                if not isSearching or sectionMatches or matchesSearch(setting, searchTerm) then
-                    matchingSettings[#matchingSettings + 1] = setting
-                end
-            end
-            local visibleSection = not isSearching or sectionMatches or #matchingSettings > 0
-            if manager.sectionLayout == "ACCORDION" and visibleSection and not hideGeneralHeader then
-                y = y + SECTION_ACCORDION_HEIGHT
-            elseif manager.sectionLayout == "TABBED" and isSearching and visibleSection then
-                y = y + SECTION_SEARCH_HEADER_HEIGHT
-            end
-
-            local expanded = manager.sectionLayout == "TABBED"
-                or isSearching or hideGeneralHeader or not entry.section.collapsed
-            if visibleSection and expanded then
-                for _, setting in ipairs(matchingSettings) do
-                    y = y + settingHeight(setting, width, showDetails) + ROW_GAP
-                end
-            end
-        elseif not isSearching or matchesSearch(entry.setting, searchTerm) then
-            y = y + settingHeight(entry.setting, width, showDetails) + ROW_GAP
-        end
-    end
-    return y
-end
-
-local function measureFullContentHeight(entries, width, showDetails, manager)
-    if manager.sectionLayout == "TABBED" then
-        return measureContentHeight(entries, width, showDetails, "", manager)
-    end
-    local y = 0
-    local hideGeneralHeader = manager.sectionLayout == "ACCORDION"
-        and hasOnlyGeneralSection(entries)
-    for _, entry in ipairs(entries) do
-        if entry.kind == "section" then
-            if not hideGeneralHeader then y = y + SECTION_ACCORDION_HEIGHT end
-            for _, setting in ipairs(entry.settings) do
-                y = y + settingHeight(setting, width, showDetails) + ROW_GAP
-            end
-        else
-            y = y + settingHeight(entry.setting, width, showDetails) + ROW_GAP
-        end
-    end
-    return y
-end
-
 local function addSettingsPanel(parent, state, topY)
     local background = ui.Rectangle.new(parent)
     background:SetPos(0, topY)
@@ -703,7 +625,7 @@ local function addHeaderButtons(parent, manager, state, onCompactToggle, onClose
     local resetAction = function()
         openResetConfirmation()
     end
-    local resetButton = addHeaderButton(settingsPanel, state, "", resetX, y, resetWidth,
+    addHeaderButton(settingsPanel, state, "", resetX, y, resetWidth,
         "configlib_" .. manager.id .. "_reset_all", resetAction,
         19, "icon_reset_28", "icon_reset_active_28", state.locale.resetAllTooltip,
         13, id.StyleSheet.BUTTON_CORNERED_NEUTRAL, "button_normal", "button_active")
@@ -717,7 +639,7 @@ local function addHeaderButtons(parent, manager, state, onCompactToggle, onClose
     local compactTooltip = manager._compactMode
         and state.locale.switchToAdvancedTooltip
         or state.locale.switchToCompactTooltip
-    local compactButton = addHeaderButton(settingsPanel, state, "",
+    addHeaderButton(settingsPanel, state, "",
         modeX, y, modeWidth, "configlib_" .. manager.id .. "_compact_mode", function()
             compactAction()
         end, 19, "icon_compact_28", "icon_compact_active_28",
@@ -732,7 +654,7 @@ local function addHeaderButtons(parent, manager, state, onCompactToggle, onClose
         local detailsTooltip = manager._showDetails
             and state.locale.hideDescriptionsTooltip
             or state.locale.showDescriptionsTooltip
-        local detailsButton = addHeaderButton(settingsPanel, state,
+        addHeaderButton(settingsPanel, state,
             "",
             detailsX, y, detailsWidth, "configlib_" .. manager.id .. "_compact_details",
             detailsAction, 19, "icon_less_details_28", "icon_less_details_active_28",
@@ -797,7 +719,7 @@ local function addSettingsToolbar(parent, manager, state, onDetailsToggle)
     local detailsTooltip = manager._showDetails
         and state.locale.hideDescriptionsTooltip
         or state.locale.showDescriptionsTooltip
-    local detailsButton = addHeaderButton(parent, state, "",
+    addHeaderButton(parent, state, "",
         state.parentWidth - OUTER_PADDING - detailsWidth, OUTER_PADDING, detailsWidth,
         "configlib_" .. manager.id .. "_toolbar_details", detailsAction,
         28, "icon_less_details_28", "icon_less_details_active_28",
