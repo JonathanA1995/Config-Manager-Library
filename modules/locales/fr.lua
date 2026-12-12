@@ -1,5 +1,10 @@
 return {
     searchSettings = "Rechercher des paramètres",
+    sectionSettingsCount = "%d paramètres",
+    sectionLayoutName = "Disposition des sections",
+    sectionLayoutDescription = "Choisissez l’affichage des sections pour les plugins utilisant ConfigManager.<br>L’accordéon liste les sections ; les onglets en affichent une à la fois.",
+    accordionLayout = "Accordéon",
+    tabbedLayout = "Onglets",
     noSettingsFound = 'Aucun paramètre trouvé pour "%s".',
     resetAllTooltip = "Rétablir les valeurs par défaut de tous les paramètres.",
     resetConfirmTitle = "Rétablir tous les paramètres ?",

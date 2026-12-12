@@ -15,6 +15,18 @@ Section.__index = Section
 local unpackValues = table.unpack or unpack
 local managerSequence = 0
 
+local function sharedSectionLayout()
+    local dependency
+    pcall(function() dependency = ConfigManager end)
+    if type(dependency) ~= "table" or type(dependency.getSectionLayout) ~= "function" then
+        return nil
+    end
+    local ok, value = pcall(dependency.getSectionLayout)
+    if ok and (value == "ACCORDION" or value == "TABBED") then
+        return value
+    end
+end
+
 -- Shared helpers
 local function equalValues(a, b, visited)
     if type(a) ~= type(b) then
@@ -85,6 +97,39 @@ end
 
 local function storageKey(manager, id)
     return manager.id .. "." .. id
+end
+
+local function uiStorageKey(manager, id)
+    return storageKey(manager, "_configmanager.ui." .. id)
+end
+
+local function loadUiValue(manager, id, valueType)
+    local key = uiStorageKey(manager, id)
+    local definition = { valueType = valueType }
+    local hasOk, exists = pcall(manager.storage.has, manager.storage, key, definition)
+    if not hasOk or exists ~= true then return nil, false end
+    local getOk, value = pcall(manager.storage.get, manager.storage, key, definition)
+    if not getOk then return nil, false end
+    if valueType == "BOOLEAN" and type(value) ~= "boolean" then return nil, false end
+    if valueType == "STRING" and type(value) ~= "string" then return nil, false end
+    return value, true
+end
+
+local function saveUiValue(manager, id, value, valueType)
+    local key = uiStorageKey(manager, id)
+    local definition = { valueType = valueType }
+    local ok, stored, err = pcall(
+        manager.storage.set,
+        manager.storage,
+        key,
+        value,
+        definition
+    )
+    if not ok or stored == false then
+        report(manager, "could not save settings UI state '" .. id .. "': " .. tostring(ok and err or stored))
+        return false
+    end
+    return true
 end
 
 local function validateCallback(callback)
@@ -243,12 +288,19 @@ function Manager.create(options)
         options.alwaysShowScrollbar == nil or type(options.alwaysShowScrollbar) == "boolean",
         "ConfigLibrary.create alwaysShowScrollbar must be a boolean"
     )
+    assert(options.sectionLayout == nil or options.sectionLayout == "ACCORDION"
+        or options.sectionLayout == "TABBED",
+        "ConfigLibrary.create sectionLayout must be ACCORDION or TABBED")
+    assert(options.showSectionCounts == nil or type(options.showSectionCounts) == "boolean",
+        "ConfigLibrary.create showSectionCounts must be a boolean")
     managerSequence = managerSequence + 1
 
     local self = setmetatable({
         id = options.id,
         name = options.name or options.id,
         alwaysShowScrollbar = options.alwaysShowScrollbar == true,
+        sectionLayout = sharedSectionLayout() or options.sectionLayout or "ACCORDION",
+        showSectionCounts = options.showSectionCounts ~= false,
         _compactMode = false,
         _showDetails = true,
         _searchTerm = "",
@@ -263,7 +315,27 @@ function Manager.create(options)
         _instanceId = managerSequence,
         _sequence = 0,
     }, Manager)
+    self._selectedSectionId = select(1, loadUiValue(self, "activeSection", "STRING"))
+    local generalCollapsed, generalLoaded = loadUiValue(self, "section.general.collapsed", "BOOLEAN")
+    self.sections.general = setmetatable({
+        id = "general",
+        name = "General",
+        position = 0,
+        defaultCollapsed = false,
+        collapsed = generalLoaded and generalCollapsed or false,
+        settings = {},
+        manager = self,
+        _sequence = 0,
+        _collapseLoaded = generalLoaded,
+        _implicitGeneral = true,
+    }, Section)
     return self
+end
+
+function Manager:_refreshSectionLayout()
+    local layout = sharedSectionLayout()
+    if layout then self.sectionLayout = layout end
+    return self.sectionLayout
 end
 
 -- Manager configuration API
@@ -284,6 +356,7 @@ function Manager:register(definition)
     if sectionId ~= nil and type(sectionId) ~= "string" then
         return nil, "[ConfigLibrary] section must be a section ID or section object."
     end
+    sectionId = sectionId or "general"
     if sectionId ~= nil and not self.sections[sectionId] then
         self:section(sectionId, {})
     end
@@ -360,10 +433,6 @@ end
 
 function Manager:section(id, options)
     assert(type(id) == "string" and id ~= "", "section ID is required")
-    local existing = self.sections[id]
-    if existing then
-        return existing
-    end
     options = options or {}
     local position = options.position
     local validPosition = type(position) == "number"
@@ -373,15 +442,40 @@ function Manager:section(id, options)
     if position ~= nil and not validPosition then
         return nil, "[ConfigLibrary] section position must be a finite number."
     end
+    local defaultCollapsed = options.defaultCollapsed
+    if defaultCollapsed ~= nil and type(defaultCollapsed) ~= "boolean" then
+        return nil, "[ConfigLibrary] section defaultCollapsed must be a boolean."
+    end
+    local existing = self.sections[id]
+    if existing then
+        if existing._implicitGeneral then
+            if options.name ~= nil then existing.name = options.name end
+            if position ~= nil then existing.position = position end
+            if defaultCollapsed ~= nil then
+                existing.defaultCollapsed = defaultCollapsed
+                if not existing._collapseLoaded then
+                    existing.collapsed = defaultCollapsed
+                end
+            end
+            existing._implicitGeneral = false
+        end
+        return existing
+    end
 
+    local savedCollapsed, collapseLoaded = loadUiValue(self, "section." .. id .. ".collapsed", "BOOLEAN")
+    local collapsed = savedCollapsed
+    if not collapseLoaded then collapsed = defaultCollapsed end
     self._sequence = self._sequence + 1
     local section = setmetatable({
         id = id,
         name = options.name or id,
         position = position,
+        defaultCollapsed = defaultCollapsed,
+        collapsed = collapsed,
         settings = {},
         manager = self,
         _sequence = self._sequence,
+        _collapseLoaded = collapseLoaded,
     }, Section)
     self.sections[id] = section
     return section
@@ -389,6 +483,17 @@ end
 
 function Manager:getSections()
     return sorted(self.sections)
+end
+
+function Manager:_saveSectionCollapsed(sectionId, collapsed)
+    if type(collapsed) ~= "boolean" or not self.sections[sectionId] then return false end
+    self.sections[sectionId].collapsed = collapsed
+    return saveUiValue(self, "section." .. sectionId .. ".collapsed", collapsed, "BOOLEAN")
+end
+
+function Manager:_saveSelectedSection(sectionId)
+    self._selectedSectionId = sectionId
+    return saveUiValue(self, "activeSection", sectionId, "STRING")
 end
 
 -- UI and event lifecycle

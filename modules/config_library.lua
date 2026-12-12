@@ -24,6 +24,11 @@ ConfigLibrary.ValueType = {
     STRUCTURED = "STRUCTURED",
 }
 
+ConfigLibrary.SectionLayout = {
+    ACCORDION = "ACCORDION",
+    TABBED = "TABBED",
+}
+
 ConfigLibrary.Storage = {
     persistentDB = Storage.persistentDB,
 }

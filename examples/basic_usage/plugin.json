@@ -1,7 +1,9 @@
 {
   "name": "ConfigManager Example",
   "version": "1.0.0",
-  "requiredDependencies": {},
+  "requiredDependencies": {
+    "ConfigManager": "ConfigManager Library"
+  },
   "optionalDependencies": {},
   "requiredPermissions": [],
   "optionalPermissions": [],

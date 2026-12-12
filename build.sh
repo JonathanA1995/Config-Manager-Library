@@ -44,5 +44,5 @@ build_plugin() {
     echo "build complete: $build_dir"
 }
 
-build_plugin "$ROOT" "ConfigManager Library" "$ROOT/modules" "$ROOT/resources" "ConfigManager Library" false
+build_plugin "$ROOT" "ConfigManager Library" "$ROOT/modules" "$ROOT/resources" "ConfigManager Library" true
 build_plugin "$ROOT/examples/basic_usage" "ConfigManager Example" "$ROOT/modules" "$ROOT/resources" "ConfigManager Example" true

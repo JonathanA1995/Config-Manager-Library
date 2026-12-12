@@ -1,5 +1,10 @@
 return {
     searchSettings = "Pesquisar configurações",
+    sectionSettingsCount = "%d configurações",
+    sectionLayoutName = "Layout das seções",
+    sectionLayoutDescription = "Escolha como as seções aparecem nos plugins que usam o ConfigManager.<br>O acordeão lista as seções; as abas mostram uma seção de cada vez.",
+    accordionLayout = "Acordeão",
+    tabbedLayout = "Abas",
     noSettingsFound = 'Nenhuma configuração encontrada para "%s".',
     resetAllTooltip = "Restaurar todas as configurações para os valores padrão.",
     resetConfirmTitle = "Restaurar todas as configurações?",

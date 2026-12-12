@@ -5,6 +5,6 @@
   "optionalDependencies": {},
   "requiredPermissions": [],
   "optionalPermissions": [],
-  "hasSettingsIcon": false,
+  "hasSettingsIcon": true,
   "hasRibbonIcon": false
 }

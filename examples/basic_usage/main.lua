@@ -7,12 +7,18 @@ local settings = Config.create({
     name = "ConfigManager Example",
 })
 
+local appearance = settings:section("appearance", {
+    name = "Appearance",
+    position = 1,
+})
+
 local enabled = settings:register({
     id = "enabled",
     name = "Checkbox Type",
     description = "A Boolean value that can be checked or unchecked.",
     type = Config.Type.CHECKBOX,
     default = true,
+    position = 0,
     onChange = function(newValue, oldValue)
         print("Enabled changed:", oldValue, "->", newValue)
     end,
@@ -66,7 +72,7 @@ settings:register({
     position = 3,
 })
 
-settings:register({
+appearance:register({
     id = "highlight_colour",
     name = "Colour Type",
     description = "An RGBA colour value with channels from 0 to 1.",
@@ -75,7 +81,7 @@ settings:register({
     position = 4,
 })
 
-settings:register({
+appearance:register({
     id = "label_font",
     name = "Font Type",
     description = "A font control using the supported font names.",

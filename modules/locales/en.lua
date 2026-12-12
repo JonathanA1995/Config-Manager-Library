@@ -1,5 +1,10 @@
 return {
     searchSettings = "Search settings",
+    sectionSettingsCount = "%d settings",
+    sectionLayoutName = "Section layout",
+    sectionLayoutDescription = "Choose how sections appear in settings for plugins using ConfigManager.<br>Accordion lists sections; tabs show one section at a time.",
+    accordionLayout = "Accordion",
+    tabbedLayout = "Tabbed",
     noSettingsFound = 'No settings found for "%s".',
     resetAllTooltip = "Reset all settings to their defaults.",
     resetConfirmTitle = "Reset all settings?",

@@ -12,6 +12,11 @@ local NativeScroll = require("modules/native_scroll")
 local SettingsUI = {}
 
 local ROW_GAP = 0
+local SECTION_ACCORDION_HEIGHT = 34
+local SECTION_SEARCH_HEADER_HEIGHT = 24
+local TAB_BAR_HEIGHT = 34
+local TAB_LABEL_HEIGHT = 32
+local TAB_TOP_Y = 36
 local ROW_BASE_HEIGHT = 46
 local COMPACT_ROW_HEIGHT = 32
 local COMPACT_CONTROL_ROW_HEIGHT = 40
@@ -38,11 +43,20 @@ local ROW_X = 0
 local SCROLLBAR_GUTTER = 18
 
 local ROW_COLOURS = {
-    Vector4.new(46 / 255, 40 / 255, 37 / 255, 1.0),
-    Vector4.new(53 / 255, 46 / 255, 42 / 255, 1.0),
+    Vector4.new(0x2B / 255, 0x26 / 255, 0x20 / 255, 1.0),
+    Vector4.new(0x26 / 255, 0x22 / 255, 0x1D / 255, 1.0),
 }
 local TITLE_COLOUR = Vector4.new(180 / 255, 160 / 255, 146 / 255, 1.0)
 local DESCRIPTION_COLOUR = Vector4.new(219 / 255, 207 / 255, 199 / 255, 1.0)
+local SECTION_HEADER_COLOUR = Vector4.new(0x25 / 255, 0x21 / 255, 0x1C / 255, 1.0)
+local SECTION_HEADER_TOP_BORDER = Vector4.new(0x3A / 255, 0x33 / 255, 0x2A / 255, 1.0)
+local SECTION_HEADER_BOTTOM_BORDER = Vector4.new(0x5A / 255, 0x46 / 255, 0x26 / 255, 1.0)
+local SECTION_HEADER_TEXT = Vector4.new(0xE8 / 255, 0xC4 / 255, 0x6A / 255, 1.0)
+local SECTION_HEADER_IDLE = Vector4.new(0xA9 / 255, 0x9F / 255, 0x8A / 255, 1.0)
+local SECTION_HEADER_HOVER = Vector4.new(0xF0 / 255, 0xD8 / 255, 0x90 / 255, 1.0)
+local ROW_DIVIDER_COLOUR = Vector4.new(0x1A / 255, 0x17 / 255, 0x13 / 255, 1.0)
+local PANEL_BACKGROUND_COLOUR = Vector4.new(0x22 / 255, 0x1F / 255, 0x1A / 255, 1.0)
+local PANEL_BORDER_COLOUR = Vector4.new(0x2E / 255, 0x28 / 255, 0x20 / 255, 1.0)
 local DIVIDER_COLOURS = {
     Vector4.new(0x74 / 255, 0x5D / 255, 0x39 / 255, 1.0),
     Vector4.new(0x9A / 255, 0x7E / 255, 0x4E / 255, 1.0),
@@ -125,7 +139,7 @@ local function rowTextLayout(setting, width, showDetails)
     local controlBelow = setting.definition.type == "SLIDER"
     if setting.definition.description and showDetails then
         local inlineLines = descriptionLineCount(setting.definition.description, inlineWidth)
-        controlBelow = controlBelow or inlineLines >= 3
+        controlBelow = controlBelow or inlineLines >= 2
         if controlBelow then
             descriptionLines = descriptionLineCount(setting.definition.description, fullWidth)
         else
@@ -145,6 +159,81 @@ local function matchesSearch(setting, searchTerm)
         definition.description or "",
     }, " "):lower()
     return searchable:find(searchTerm, 1, true) ~= nil
+end
+
+local function matchesSection(section, searchTerm)
+    searchTerm = (searchTerm or ""):lower()
+    if searchTerm == "" then return true end
+    return table.concat({ section.id or "", section.name or "" }, " ")
+        :lower():find(searchTerm, 1, true) ~= nil
+end
+
+local function layoutEntries(manager)
+    local entries = {}
+    for _, setting in ipairs(manager:getSettings()) do
+        if not setting.section then
+            entries[#entries + 1] = {
+                kind = "setting",
+                setting = setting,
+                position = setting.definition.position,
+                sequence = setting._sequence,
+            }
+        end
+    end
+    local sections = {}
+    for _, section in ipairs(manager:getSections()) do
+        local settings = section:getSettings()
+        if #settings > 0 then
+            sections[#sections + 1] = {
+                section = section,
+                settings = settings,
+            }
+        end
+    end
+    for _, grouped in ipairs(sections) do
+        entries[#entries + 1] = {
+            kind = "section",
+            section = grouped.section,
+            settings = grouped.settings,
+            position = grouped.section.position,
+            sequence = grouped.section._sequence,
+        }
+    end
+    table.sort(entries, function(left, right)
+        local leftIsGeneral = left.kind == "section" and left.section.id == "general"
+        local rightIsGeneral = right.kind == "section" and right.section.id == "general"
+        if leftIsGeneral ~= rightIsGeneral then return leftIsGeneral end
+        if left.position ~= right.position then
+            if left.position == nil then return false end
+            if right.position == nil then return true end
+            return left.position < right.position
+        end
+        return left.sequence < right.sequence
+    end)
+    local sectionIndex = 0
+    for _, entry in ipairs(entries) do
+        if entry.kind == "section" then
+            sectionIndex = sectionIndex + 1
+            if entry.section.collapsed == nil then
+                entry.section.collapsed = entry.section.defaultCollapsed
+                if entry.section.collapsed == nil then
+                    entry.section.collapsed = sectionIndex > 1
+                end
+            end
+        end
+    end
+    return entries
+end
+
+local function hasOnlyGeneralSection(entries)
+    local sectionCount = 0
+    for _, entry in ipairs(entries) do
+        if entry.kind == "section" then
+            sectionCount = sectionCount + 1
+            if entry.section.id ~= "general" then return false end
+        end
+    end
+    return sectionCount == 1
 end
 
 local function sliderControlHeight(definition)
@@ -189,6 +278,122 @@ local function addRowBackground(parent, state, index, y, width, height)
         state.currentRow.background = background
     end
     addCleanup(state, function() background:Destroy() end)
+
+    local divider = place(state, ui.Rectangle.new(parent), ROW_X, y + height - 1)
+    divider:SetSize(width, 1)
+    divider.colour = ROW_DIVIDER_COLOUR
+    divider.fill = true
+    divider.clickthrough = true
+    addCleanup(state, function() divider:Destroy() end)
+end
+
+local function settingTitleY(y, state, settingType)
+    if state.showDetails then return y + 5 end
+    if settingType == "SLIDER" then return y + 2 end
+    return y + math.floor((state.rowHeight - 20) / 2)
+end
+
+local function renderSectionHeader(parent, section, y, width, state, options)
+    options = options or {}
+    local height = options.height or SECTION_ACCORDION_HEIGHT
+    local canToggle = options.canToggle == true
+    local isOpen = options.alwaysOpen == true or not section.collapsed
+    local header = place(state, ui.Rectangle.new(parent), ROW_X, y)
+    header:SetSize(width, height)
+    header.colour = SECTION_HEADER_COLOUR
+    header.fill = true
+    header.clickthrough = not canToggle
+    if state.currentRow then state.currentRow.header = header end
+
+    local topBorder = place(state, ui.Rectangle.new(parent), ROW_X, y)
+    topBorder:SetSize(width, 1)
+    topBorder.colour = SECTION_HEADER_TOP_BORDER
+    topBorder.fill = true
+    topBorder.clickthrough = true
+    addCleanup(state, function() topBorder:Destroy() end)
+    local bottomBorder = place(state, ui.Rectangle.new(parent), ROW_X, y + height - 1)
+    bottomBorder:SetSize(width, 1)
+    bottomBorder.colour = SECTION_HEADER_BOTTOM_BORDER
+    bottomBorder.fill = true
+    bottomBorder.clickthrough = true
+    addCleanup(state, function() bottomBorder:Destroy() end)
+
+    local textFont = options.small
+        and config.Font.MUSEO_SANS_13PT_REGULAR
+        or config.Font.MUSEO_SANS_15PT_REGULAR
+    local arrow = place(state, ui.Sprite.new(parent), 12,
+        y + math.floor((height - 12) / 2))
+    arrow:SetSize(12, 12)
+    arrow.spriteID = id.Sprite.RS3_ICON_EXPAND_AND_COLLAPSE_0
+    arrow.rotationDegrees = isOpen and 90 or 0
+    arrow.colour = SECTION_HEADER_TEXT
+    arrow.clickthrough = true
+    arrow.hidden = options.hideArrow == true
+    addCleanup(state, function() arrow:Destroy() end)
+
+    local count = not options.hideCount and state.manager.showSectionCounts
+        and string.format(state.locale.sectionSettingsCount or "%d settings", #section:getSettings())
+        or nil
+    local countFont = config.Font.MUSEO_SANS_11PT_REGULAR
+    local countWidth = 0
+    if count then countWidth = countFont:GetStringWidth(count, false) + 1 end
+    local countLabel
+    if count then
+        countLabel = addText(parent, state, count,
+            width - 12 - countWidth, y + math.floor((height - 14) / 2), countWidth, 14,
+            countFont.id, SECTION_HEADER_IDLE)
+        countLabel.alignVertical = ui.AlignMode.CENTRE
+        countLabel.clickthrough = true
+    end
+
+    local titleX = options.hideArrow and 12 or 34
+    local titleHeight = options.small and 18 or 20
+    local titleWidth = math.max(1, width - titleX - countWidth - 20)
+    local label = addText(parent, state, section.name or section.id,
+        titleX, y + math.floor((height - titleHeight) / 2),
+        titleWidth, titleHeight,
+        textFont.id, SECTION_HEADER_TEXT)
+    label.clickthrough = true
+
+    local function setHovered(hovered)
+        local colour = hovered and SECTION_HEADER_HOVER or SECTION_HEADER_TEXT
+        label.colour = colour
+        if arrow then arrow.colour = colour end
+    end
+    local hook = "configlib_" .. state.manager.id .. "_section_" .. section.id
+    if canToggle then
+        header:Subscribe(ui.Hook.ONCLICK, hook, function()
+            if state.controlsLocked or state.isSearching then return false end
+            state.manager:_saveSectionCollapsed(section.id, not section.collapsed)
+            state.applyFilters()
+            return false
+        end)
+        trackControl(state, header, ui.Hook.ONCLICK, hook)
+    else
+        addCleanup(state, function() header:Destroy() end)
+    end
+    header:Subscribe(ui.Hook.ONMOUSEOVER, hook .. "_hover", function()
+        setHovered(true)
+        return false
+    end)
+    header:Subscribe(ui.Hook.ONMOUSELEAVE, hook .. "_leave", function()
+        setHovered(false)
+        return false
+    end)
+    addCleanup(state, function()
+        pcall(function() header:Unsubscribe(ui.Hook.ONMOUSEOVER, hook .. "_hover") end)
+        pcall(function() header:Unsubscribe(ui.Hook.ONMOUSELEAVE, hook .. "_leave") end)
+    end)
+
+    return {
+        arrow = arrow,
+        label = label,
+        count = countLabel,
+        height = height,
+        width = width,
+        countWidth = countWidth,
+        titleHeight = titleHeight,
+    }
 end
 
 local function selectedOptionIndex(options, value)
@@ -206,7 +411,7 @@ local function renderCheckbox(parent, setting, manager, y, width, state)
         state,
         title,
         ROW_X + 10,
-        y + 5,
+        settingTitleY(y, state, "CHECKBOX"),
         textWidth,
         20,
         config.Font.MUSEO_SANS_13PT_REGULAR.id,
@@ -463,13 +668,18 @@ local function renderInput(parent, setting, manager, y, controlX, controlWidth, 
     addCleanup(state, function() errorBorder:Destroy() end)
 
     local errorsEnabled = definition.showErrors ~= false
+    local hasInputError = false
+    state.componentVisibility[errorBorder] = function()
+        return not hasInputError
+    end
     local tooltip
     if errorsEnabled then
         tooltip = AnchoredTooltip.attach(control, parent, "")
         if tooltip then addCleanup(state, function() tooltip:Destroy() end) end
     end
     local function showError(message)
-        errorBorder.hidden = not (errorsEnabled and message ~= nil)
+        hasInputError = errorsEnabled and message ~= nil
+        errorBorder.hidden = not hasInputError
         if tooltip then tooltip:SetText(message or "") end
     end
     local function updateMask(value)
@@ -514,6 +724,14 @@ local function renderInput(parent, setting, manager, y, controlX, controlWidth, 
     local event = ui.Hook.ONCONTENTCHANGED
     control:Subscribe(event, hook, function(_, _, content)
         if state.controlsLocked then return end
+        -- Rebuilding an InputField may emit its current contents as a change
+        -- event. That value is already validated and saved, so don't treat it
+        -- as fresh user input or restore a stale error border.
+        if content ~= nil and tostring(content) == tostring(setting:get()) then
+            updateMask(content)
+            showError(nil)
+            return
+        end
         local value
         if valueType == "INT" or valueType == "FLOAT" or valueType == "DOUBLE" then
             value = tonumber(content)
@@ -658,7 +876,7 @@ local function renderSetting(parent, setting, manager, index, y, width, state)
         state,
         title,
         ROW_X + 10,
-        y + 5,
+        settingTitleY(y, state, definition.type),
         textWidth,
         20,
         config.Font.MUSEO_SANS_13PT_REGULAR.id,
@@ -711,14 +929,90 @@ local function renderSetting(parent, setting, manager, index, y, width, state)
     return rowHeight
 end
 
-local function measureContentHeight(settings, width, startY, showDetails)
-    local y = startY
-    for _, setting in ipairs(settings) do
-        local _, _, descriptionLines, controlBelow = rowTextLayout(setting, width, showDetails)
-        local rowHeight = settingRowHeight(setting, descriptionLines, controlBelow, showDetails)
-        y = y + rowHeight + ROW_GAP
+local function settingHeight(setting, width, showDetails)
+    local _, _, descriptionLines, controlBelow = rowTextLayout(setting, width, showDetails)
+    return settingRowHeight(setting, descriptionLines, controlBelow, showDetails)
+end
+
+local function measureContentHeight(entries, width, showDetails, searchTerm, manager)
+    local y = 0
+    local isSearching = (searchTerm or "") ~= ""
+    local hideGeneralHeader = manager.sectionLayout == "ACCORDION"
+        and hasOnlyGeneralSection(entries)
+    if manager.sectionLayout == "TABBED" and not isSearching then
+        for _, entry in ipairs(entries) do
+            if entry.kind == "section" and entry.section.id == manager._selectedSectionId then
+                for _, setting in ipairs(entry.settings) do
+                    y = y + settingHeight(setting, width, showDetails) + ROW_GAP
+                end
+                return y
+            end
+        end
+    end
+
+    for _, entry in ipairs(entries) do
+        if entry.kind == "section" then
+            local sectionMatches = isSearching and matchesSection(entry.section, searchTerm)
+            local matchingSettings = {}
+            for _, setting in ipairs(entry.settings) do
+                if not isSearching or sectionMatches or matchesSearch(setting, searchTerm) then
+                    matchingSettings[#matchingSettings + 1] = setting
+                end
+            end
+            local visibleSection = not isSearching or sectionMatches or #matchingSettings > 0
+            if manager.sectionLayout == "ACCORDION" and visibleSection and not hideGeneralHeader then
+                y = y + SECTION_ACCORDION_HEIGHT
+            elseif manager.sectionLayout == "TABBED" and isSearching and visibleSection then
+                y = y + SECTION_SEARCH_HEADER_HEIGHT
+            end
+
+            local expanded = manager.sectionLayout == "TABBED"
+                or isSearching or hideGeneralHeader or not entry.section.collapsed
+            if visibleSection and expanded then
+                for _, setting in ipairs(matchingSettings) do
+                    y = y + settingHeight(setting, width, showDetails) + ROW_GAP
+                end
+            end
+        elseif not isSearching or matchesSearch(entry.setting, searchTerm) then
+            y = y + settingHeight(entry.setting, width, showDetails) + ROW_GAP
+        end
     end
     return y
+end
+
+local function measureFullContentHeight(entries, width, showDetails, manager)
+    local y = 0
+    local hideGeneralHeader = manager.sectionLayout == "ACCORDION"
+        and hasOnlyGeneralSection(entries)
+    for _, entry in ipairs(entries) do
+        if entry.kind == "section" then
+            if not hideGeneralHeader then y = y + SECTION_ACCORDION_HEIGHT end
+            for _, setting in ipairs(entry.settings) do
+                y = y + settingHeight(setting, width, showDetails) + ROW_GAP
+            end
+        else
+            y = y + settingHeight(entry.setting, width, showDetails) + ROW_GAP
+        end
+    end
+    return y
+end
+
+local function addSettingsPanel(parent, state, topY)
+    local background = ui.Rectangle.new(parent)
+    background:SetPos(0, topY)
+    background:SetSize(state.parentWidth, math.max(0, state.parentHeight - topY))
+    background.colour = PANEL_BACKGROUND_COLOUR
+    background.fill = true
+    background.clickthrough = true
+    addCleanup(state, function() background:Destroy() end)
+
+    local border = ui.Rectangle.new(parent)
+    border:SetPos(0, topY)
+    border:SetSize(state.parentWidth, math.max(0, state.parentHeight - topY))
+    border.colour = PANEL_BORDER_COLOUR
+    border.fill = false
+    border.clickthrough = true
+    addCleanup(state, function() border:Destroy() end)
 end
 
 local function getInterfaceComponent(componentId)
@@ -1188,7 +1482,10 @@ local function addScrollbar(parent, manager, state)
         height = state.viewportHeight,
         contentWidth = state.width,
         barX = state.scrollbarX,
-        alwaysShow = manager.alwaysShowScrollbar,
+        -- Keep the scrollbar visible whenever the fully expanded content needs
+        -- it. Otherwise collapsing a section would hide the bar while its
+        -- gutter remains reserved, causing the settings UI to jump in width.
+        alwaysShow = state.reserveScrollbar,
         scrollStep = SCROLL_STEP,
         hook = "configlib_scroll_" .. manager.id,
     })
@@ -1196,18 +1493,185 @@ local function addScrollbar(parent, manager, state)
     addCleanup(state, function() state.scroll:Destroy() end)
 end
 
+local function addSectionTabs(parent, manager, state, entries, options)
+    local sections = {}
+    for _, entry in ipairs(entries) do
+        if entry.kind == "section" then sections[#sections + 1] = entry.section end
+    end
+    if #sections <= 1 then return end
+
+    local topY = state.compactMode and (options.y or 0) or TAB_TOP_Y
+    local background = ui.Rectangle.new(parent)
+    background:SetPos(0, topY)
+    background:SetSize(state.parentWidth, TAB_BAR_HEIGHT)
+    background.colour = SECTION_HEADER_COLOUR
+    background.fill = true
+    background.clickthrough = true
+
+    local topBorder = ui.Rectangle.new(parent)
+    topBorder:SetPos(0, topY)
+    topBorder:SetSize(state.parentWidth, 1)
+    topBorder.colour = SECTION_HEADER_TOP_BORDER
+    topBorder.fill = true
+    topBorder.clickthrough = true
+
+    local bottomBorder = ui.Rectangle.new(parent)
+    bottomBorder:SetPos(0, topY + TAB_BAR_HEIGHT - 1)
+    bottomBorder:SetSize(state.parentWidth, 1)
+    bottomBorder.colour = SECTION_HEADER_BOTTOM_BORDER
+    bottomBorder.fill = true
+    bottomBorder.clickthrough = true
+
+    local viewport = ui.Layer.new(parent)
+    viewport:SetPos(0, topY + 1)
+    viewport:SetSize(state.parentWidth, TAB_LABEL_HEIGHT)
+    local content = ui.Layer.new(viewport)
+    content:SetSize(state.parentWidth, TAB_LABEL_HEIGHT)
+
+    local font = config.Font.MUSEO_SANS_13PT_REGULAR
+    local tabWidth = {}
+    local totalWidth = 0
+    for index, section in ipairs(sections) do
+        local label = section.name or section.id
+        tabWidth[index] = math.max(56, font:GetStringWidth(label, false) + 28)
+        totalWidth = totalWidth + tabWidth[index]
+    end
+
+    local tabs = {}
+    local x = 0
+    for index, section in ipairs(sections) do
+        local width = tabWidth[index]
+        local button = ui.Rectangle.new(content)
+        button:SetPos(x, 0)
+        button:SetSize(width, TAB_LABEL_HEIGHT)
+        button.fill = true
+        button.clickthrough = false
+
+        local label = ui.Text.new(content)
+        label:SetPos(x + 14, 0)
+        label:SetSize(width - 28, TAB_LABEL_HEIGHT)
+        label.font = font.id
+        label.isShadowed = true
+        label.alignHorizontal = ui.AlignMode.CENTRE
+        label.alignVertical = ui.AlignMode.CENTRE
+        label.content = section.name or section.id
+        label.clickthrough = true
+
+        local underline = ui.Rectangle.new(content)
+        underline:SetPos(x, TAB_LABEL_HEIGHT - 2)
+        underline:SetSize(width, 2)
+        underline.colour = SECTION_HEADER_TEXT
+        underline.fill = true
+        underline.clickthrough = true
+
+        local tab = {
+            section = section,
+            button = button,
+            label = label,
+            underline = underline,
+            hovered = false,
+        }
+        tabs[#tabs + 1] = tab
+        local hook = "configlib_" .. manager.id .. "_tab_" .. section.id
+        button:Subscribe(ui.Hook.ONCLICK, hook, function()
+            if state.controlsLocked then return false end
+            manager:_saveSelectedSection(section.id)
+            state.applyFilters()
+            return false
+        end)
+        button:Subscribe(ui.Hook.ONMOUSEOVER, hook .. "_hover", function()
+            tab.hovered = true
+            state.updateTabs()
+            return false
+        end)
+        button:Subscribe(ui.Hook.ONMOUSELEAVE, hook .. "_leave", function()
+            tab.hovered = false
+            state.updateTabs()
+            return false
+        end)
+        addCleanup(state, function()
+            pcall(function() button:Unsubscribe(ui.Hook.ONCLICK, hook) end)
+            pcall(function() button:Unsubscribe(ui.Hook.ONMOUSEOVER, hook .. "_hover") end)
+            pcall(function() button:Unsubscribe(ui.Hook.ONMOUSELEAVE, hook .. "_leave") end)
+            pcall(function() button:Destroy() end)
+            pcall(function() label:Destroy() end)
+            pcall(function() underline:Destroy() end)
+        end)
+        x = x + width
+    end
+    content:SetSize(math.max(state.parentWidth, totalWidth), TAB_LABEL_HEIGHT)
+    viewport:SetScrollSize(math.max(state.parentWidth, totalWidth), TAB_LABEL_HEIGHT)
+
+    local scrollHook = "configlib_" .. manager.id .. "_tabs_scroll"
+    local function scrollTabs(_, delta)
+        local oldPosition = viewport.scrollX or 0
+        local maxPosition = math.max(0, totalWidth - state.parentWidth)
+        local nextPosition = math.max(0, math.min(maxPosition, oldPosition + delta * 48))
+        if nextPosition == oldPosition then return true end
+        viewport:SetScrollPos(nextPosition, 0)
+        return false
+    end
+    viewport:Subscribe(ui.Hook.ONSCROLLWHEEL, scrollHook, scrollTabs)
+    content:Subscribe(ui.Hook.ONSCROLLWHEEL, scrollHook .. "_content", scrollTabs)
+    addCleanup(state, function()
+        pcall(function() viewport:Unsubscribe(ui.Hook.ONSCROLLWHEEL, scrollHook) end)
+        pcall(function() content:Unsubscribe(ui.Hook.ONSCROLLWHEEL, scrollHook .. "_content") end)
+        pcall(function() viewport:Destroy() end)
+    end)
+    addCleanup(state, function() background:Destroy() end)
+    addCleanup(state, function() topBorder:Destroy() end)
+    addCleanup(state, function() bottomBorder:Destroy() end)
+
+    state.tabs = tabs
+    state.tabBarComponents = { background, topBorder, bottomBorder, viewport }
+    state.updateTabs = function()
+        for _, tab in ipairs(tabs) do
+            local active = manager._selectedSectionId == tab.section.id
+            tab.button.colour = active and PANEL_BACKGROUND_COLOUR or SECTION_HEADER_COLOUR
+            tab.label.colour = active and SECTION_HEADER_TEXT
+                or (tab.hovered and SECTION_HEADER_HOVER or SECTION_HEADER_IDLE)
+            tab.underline.hidden = not active
+        end
+    end
+    state.updateTabs()
+end
+
 function SettingsUI.render(parent, manager, options, onModeChange, onClose)
     options = options or {}
-    local settings = manager:getSettings()
+    if manager._refreshSectionLayout then manager:_refreshSectionLayout() end
+    local entries = layoutEntries(manager)
+    local sectionCount = 0
+    local firstSectionId
+    local selectedSectionFound = false
+    for _, entry in ipairs(entries) do
+        if entry.kind == "section" then
+            sectionCount = sectionCount + 1
+            firstSectionId = firstSectionId or entry.section.id
+            if entry.section.id == manager._selectedSectionId then selectedSectionFound = true end
+        end
+    end
+    if not selectedSectionFound then
+        manager._selectedSectionId = firstSectionId
+        if firstSectionId then manager:_saveSelectedSection(firstSectionId) end
+    end
+
     local state = {
+        manager = manager,
         created = {},
         cleanups = {},
         interactiveControls = {},
         refreshers = {},
+        componentVisibility = {},
         rows = {},
         locale = Localization.get(),
         compactMode = manager._compactMode,
         showDetails = manager._showDetails,
+        sectionLayout = manager.sectionLayout,
+        sectionCount = sectionCount,
+        hasTabs = manager.sectionLayout == "TABBED" and sectionCount > 1,
+        hideGeneralHeader = manager.sectionLayout == "ACCORDION"
+            and sectionCount == 1 and firstSectionId == "general",
+        isSearching = (manager._searchTerm or "") ~= "",
     }
     local settingsPanelId = id and id.Component
         and id.Component.PLUGIN_HUB_PARENT_MANAGE_SETTINGS__SETTINGS
@@ -1219,34 +1683,92 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
 
     state.parentWidth = parent.width or 420
     state.parentHeight = parent.height or 300
-    state.contentStartY = state.compactMode and (options.y or 0) or HEADER_HEIGHT
+    state.tabsVisible = state.hasTabs and not state.isSearching
+    local compactTop = options.y or 0
+    state.contentStartY = state.tabsVisible
+        and (state.compactMode and compactTop + TAB_BAR_HEIGHT or TAB_TOP_Y + TAB_BAR_HEIGHT)
+        or (state.compactMode and compactTop or HEADER_HEIGHT)
     state.viewportHeight = math.max(0, state.parentHeight - state.contentStartY)
     state.width = state.parentWidth
     local contentHeight = measureContentHeight(
-        settings,
+        entries,
         state.width,
-        0,
-        state.showDetails
+        state.showDetails,
+        manager._searchTerm,
+        manager
     )
-    local showScrollbar = manager.alwaysShowScrollbar or contentHeight > state.viewportHeight
+    local fullContentHeight = measureFullContentHeight(
+        entries, state.width, state.showDetails, manager)
+    local showScrollbar = manager.alwaysShowScrollbar
+        or math.max(contentHeight, fullContentHeight) > state.viewportHeight
+    state.reserveScrollbar = showScrollbar
     if showScrollbar then
         state.width = math.max(0, state.width - SCROLLBAR_GUTTER)
+        -- The narrower viewport can add wrapped description lines, so size the
+        -- scroll content against the final width used by the rendered rows.
+        contentHeight = measureContentHeight(
+            entries,
+            state.width,
+            state.showDetails,
+            manager._searchTerm,
+            manager
+        )
     end
+    addSettingsPanel(parent, state, state.compactMode and compactTop or DIVIDER_Y + 4)
     addScrollbar(parent, manager, state)
 
     local y = 0
-    for index, setting in ipairs(settings) do
+    local settingIndex = 0
+    local function addSettingRow(setting, section, hideSectionHeader)
+        settingIndex = settingIndex + 1
         local row = {
+            kind = "setting",
             setting = setting,
+            section = section,
             components = {},
             localPositions = {},
             baseY = y,
         }
         state.rows[#state.rows + 1] = row
         state.currentRow = row
-        row.height = renderSetting(state.content, setting, manager, index, y, state.width, state)
+        row.height = renderSetting(state.content, setting, manager,
+            settingIndex, y, state.width, state)
         state.currentRow = nil
         y = y + row.height + ROW_GAP
+    end
+    for _, entry in ipairs(entries) do
+        if entry.kind == "section" then
+            if not state.hideGeneralHeader then
+                local headerHeight = manager.sectionLayout == "ACCORDION"
+                    and SECTION_ACCORDION_HEIGHT or SECTION_SEARCH_HEADER_HEIGHT
+                local row = {
+                    kind = "section",
+                    section = entry.section,
+                    components = {},
+                    localPositions = {},
+                    baseY = y,
+                    height = headerHeight,
+                }
+                state.rows[#state.rows + 1] = row
+                state.currentRow = row
+                row.headerVisual = renderSectionHeader(state.content, entry.section,
+                    y, state.width, state, {
+                        height = headerHeight,
+                        canToggle = manager.sectionLayout == "ACCORDION",
+                        alwaysOpen = state.isSearching,
+                        small = manager.sectionLayout == "TABBED",
+                        hideCount = manager.sectionLayout == "TABBED",
+                        hideArrow = state.isSearching,
+                    })
+                state.currentRow = nil
+                y = y + row.height
+            end
+            for _, setting in ipairs(entry.settings) do
+                addSettingRow(setting, entry.section)
+            end
+        else
+            addSettingRow(entry.setting, nil)
+        end
     end
 
     local emptyState = ui.Text.new(parent)
@@ -1261,20 +1783,90 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
     emptyState.hidden = true
     addCleanup(state, function() emptyState:Destroy() end)
 
+    state.updateViewport = function()
+        local searching = (manager._searchTerm or "") ~= ""
+        state.isSearching = searching
+        state.tabsVisible = state.hasTabs and not searching
+        local nextTop = state.tabsVisible
+            and (state.compactMode and compactTop + TAB_BAR_HEIGHT or TAB_TOP_Y + TAB_BAR_HEIGHT)
+            or (state.compactMode and compactTop or HEADER_HEIGHT)
+        state.contentStartY = nextTop
+        state.viewportHeight = math.max(0, state.parentHeight - nextTop)
+        state.scroll:SetViewport(nextTop, state.viewportHeight)
+        emptyState:SetPos(0, nextTop)
+        emptyState:SetSize(state.width, state.viewportHeight)
+        for _, component in ipairs(state.tabBarComponents or {}) do
+            component.hidden = not state.tabsVisible
+        end
+    end
+
     state.applyFilters = function()
+        state.updateViewport()
         local rowY = 0
         local visibleIndex = 0
+        local searchTerm = manager._searchTerm or ""
+        local isSearching = searchTerm ~= ""
+        local isTabbed = manager.sectionLayout == "TABBED"
+        local matchingSettings, matchingSectionNames = {}, {}
         for _, row in ipairs(state.rows) do
-            row.visible = matchesSearch(row.setting, manager._searchTerm)
-            if row.visible then
-                visibleIndex = visibleIndex + 1
-                if row.background then
-                    row.background.colour = ROW_COLOURS[(visibleIndex - 1) % #ROW_COLOURS + 1]
+            if row.kind == "setting" and row.section then
+                if matchesSearch(row.setting, searchTerm) then
+                    matchingSettings[row.section] = true
+                end
+                if searchTerm ~= "" and matchesSection(row.section, searchTerm) then
+                    matchingSectionNames[row.section] = true
+                end
+            elseif row.kind == "section"
+                and searchTerm ~= ""
+                and matchesSection(row.section, searchTerm) then
+                matchingSectionNames[row.section] = true
+            end
+        end
+
+        for _, row in ipairs(state.rows) do
+            if row.kind == "section" then
+                local hasMatches = matchingSettings[row.section] == true
+                    or matchingSectionNames[row.section] == true
+                row.visible = isTabbed
+                    and isSearching and hasMatches
+                    or (not isTabbed and (not isSearching or hasMatches))
+                if row.headerVisual then
+                    local open = isSearching or not row.section.collapsed
+                    local visual = row.headerVisual
+                    local titleX = isSearching and 12 or 34
+                    visual.arrow.hidden = isSearching
+                    visual.arrow.rotationDegrees = open and 90 or 0
+                    visual.label:SetSize(
+                        math.max(1, visual.width - titleX - visual.countWidth - 20),
+                        visual.titleHeight
+                    )
+                    local labelPosition = row.localPositions[visual.label]
+                    labelPosition.x = titleX
+                    row.header.clickthrough = isSearching or isTabbed
+                end
+            else
+                local matches = matchesSearch(row.setting, searchTerm)
+                    or matchingSectionNames[row.section] == true
+                if isTabbed and not isSearching then
+                    row.visible = row.section ~= nil
+                        and row.section.id == manager._selectedSectionId
+                else
+                    row.visible = matches and (row.section == nil or isSearching or isTabbed
+                        or (state.hideGeneralHeader and row.section.id == "general")
+                        or not row.section.collapsed)
+                end
+                if row.visible then
+                    visibleIndex = visibleIndex + 1
+                    if row.background then
+                        row.background.colour = ROW_COLOURS[(visibleIndex - 1) % #ROW_COLOURS + 1]
+                    end
                 end
             end
 
             for _, component in ipairs(row.components) do
-                pcall(function() component.hidden = not row.visible end)
+                local visibility = state.componentVisibility[component]
+                local preserveHidden = visibility and visibility() or false
+                pcall(function() component.hidden = not row.visible or preserveHidden end)
                 if row.visible then
                     local localPosition = row.localPositions[component]
                     local x = localPosition.x
@@ -1288,10 +1880,10 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
             end
         end
 
-        local searchTerm = manager._searchTerm or ""
         emptyState.content = string.format(state.locale.noSettingsFound, searchTerm)
         emptyState.hidden = searchTerm == "" or visibleIndex > 0
         state.scroll:SetContentHeight(rowY)
+        if state.updateTabs then state.updateTabs() end
     end
     state.refreshValues = function()
         for _, refresh in ipairs(state.refreshers) do
@@ -1299,10 +1891,13 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
         end
     end
 
-    state.applyFilters()
     if not state.compactMode then
         addSettingsToolbar(parent, manager, state, onModeChange)
     end
+    if manager.sectionLayout == "TABBED" then
+        addSectionTabs(parent, manager, state, entries, options)
+    end
+    state.applyFilters()
     addHeaderButtons(parent, manager, state, onModeChange, onClose)
 
     return function()

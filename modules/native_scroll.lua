@@ -130,6 +130,14 @@ function NativeScroll.new(parent, options)
         self:SetScrollPosition(self.scrollY)
     end
 
+    function self:SetViewport(y, height)
+        self.y = y
+        self.height = math.max(0, height)
+        self.viewport:SetPos(self.x, self.y)
+        self.viewport:SetSize(self.contentWidth, self.height)
+        self:SetContentHeight(self.contentHeight)
+    end
+
     local function onWheel(_, delta)
         if self:ScrollBy(delta * self.scrollStep) then return false end
         return true

@@ -1,5 +1,10 @@
 return {
     searchSettings = "Einstellungen suchen",
+    sectionSettingsCount = "%d Einstellungen",
+    sectionLayoutName = "Abschnittslayout",
+    sectionLayoutDescription = "Wählen Sie die Abschnittsansicht für Plugins mit ConfigManager.<br>Das Akkordeon listet Abschnitte auf; Registerkarten zeigen jeweils einen Abschnitt.",
+    accordionLayout = "Akkordeon",
+    tabbedLayout = "Registerkarten",
     noSettingsFound = 'Keine Einstellungen für "%s" gefunden.',
     resetAllTooltip = "Alle Einstellungen auf die Standardwerte zurücksetzen.",
     resetConfirmTitle = "Alle Einstellungen zurücksetzen?",
