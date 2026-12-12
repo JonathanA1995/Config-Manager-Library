@@ -131,10 +131,10 @@ function ColourPicker.new(buttonParent, overlayParent, options)
 
     self.root = ui.Layer.new(buttonParent)
     self.root:SetPos(options.x, options.y)
-    self.root:SetSize(26, 26)
+    self.root:SetSize(21, 21)
     self.root.clickthrough = false
-    local frame = rectangle(self.root, 0, 0, 26, 26, Vector4.new(0.08, 0.07, 0.06, 1))
-    local swatch = rectangle(self.root, 2, 2, 22, 22, self.colour)
+    local frame = rectangle(self.root, 0, 0, 21, 21, Vector4.new(0.08, 0.07, 0.06, 1))
+    local swatch = rectangle(self.root, 2, 2, 17, 17, self.colour)
     self.swatch = swatch
     self.frame = frame
     self.root:Subscribe(ui.Hook.ONCLICK, options.hook .. "_open", function()

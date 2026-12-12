@@ -10,37 +10,44 @@ local SliderLabels = require("modules/slider_labels")
 local NativeScroll = require("modules/native_scroll")
 
 local SettingsUI = {}
+local arrowAnimationSequence = 0
 
 local ROW_GAP = 0
-local SECTION_ACCORDION_HEIGHT = 34
-local SECTION_SEARCH_HEADER_HEIGHT = 24
-local TAB_BAR_HEIGHT = 34
-local TAB_LABEL_HEIGHT = 32
-local TAB_TOP_Y = 36
-local ROW_BASE_HEIGHT = 46
-local COMPACT_ROW_HEIGHT = 32
-local COMPACT_CONTROL_ROW_HEIGHT = 40
-local HEADER_HEIGHT = 39
-local DIVIDER_X = 4
-local DIVIDER_WIDTH = 582
-local DIVIDER_Y = 32
+local OUTER_PADDING = 8
+local BLOCK_GAP = 8
+local SECTION_ACCORDION_HEIGHT = 28
+local SECTION_SEARCH_HEADER_HEIGHT = 28
+-- Includes the 28px tab row and its 1px-overlapping 2px divider.
+local TAB_BAR_HEIGHT = 29
+local TAB_LABEL_HEIGHT = 28
+local TAB_TOP_Y = 54
+local ROW_BASE_HEIGHT = 44
+local COMPACT_CONTROL_ROW_HEIGHT = 44
+local HEADER_HEIGHT = 54
+local DIVIDER_X = OUTER_PADDING
+local DIVIDER_Y = 44
 local MAX_WINDOW_HEIGHT_INCREASE = 280
 local WINDOW_EDGE_PADDING = 4
 local DESCRIPTION_LINE_HEIGHT = 15
 local STACKED_CONTROL_GAP = 6
 local SLIDER_DESCRIPTION_GAP = 0
-local STACKED_ROW_BOTTOM_PADDING = 5
+local STACKED_ROW_BOTTOM_PADDING = 6
 local SLIDER_CONTROL_HEIGHT = 50
 local SLIDER_COMPACT_CONTROL_HEIGHT = 32
 local SLIDER_BUTTON_WIDTH = 16
 local SLIDER_BUTTON_HEIGHT = 16
 local SLIDER_BUTTON_GAP = 4
 local SLIDER_BUTTON_INSET = 8
+local INPUT_HEIGHT = 28
 local CONTROL_WIDTH = 150
-local CONTROL_RIGHT_INSET = 12
+local CONTROL_RIGHT_INSET = 8
 local SCROLL_STEP = 42
-local ROW_X = 0
-local SCROLLBAR_GUTTER = 18
+local ROW_X = OUTER_PADDING
+local SCROLLBAR_GUTTER = 14
+local SCROLLBAR_GAP = 4
+local SCROLLBAR_VISUAL_OFFSET = 2
+local ROW_TEXT_INSET = 8
+local TEXT_CONTROL_GAP = 12
 
 local ROW_COLOURS = {
     Vector4.new(0x2B / 255, 0x26 / 255, 0x20 / 255, 1.0),
@@ -54,12 +61,11 @@ local SECTION_HEADER_BOTTOM_BORDER = Vector4.new(0x5A / 255, 0x46 / 255, 0x26 / 
 local SECTION_HEADER_TEXT = Vector4.new(0xE8 / 255, 0xC4 / 255, 0x6A / 255, 1.0)
 local SECTION_HEADER_IDLE = Vector4.new(0xA9 / 255, 0x9F / 255, 0x8A / 255, 1.0)
 local SECTION_HEADER_HOVER = Vector4.new(0xF0 / 255, 0xD8 / 255, 0x90 / 255, 1.0)
-local ROW_DIVIDER_COLOUR = Vector4.new(0x1A / 255, 0x17 / 255, 0x13 / 255, 1.0)
 local PANEL_BACKGROUND_COLOUR = Vector4.new(0x22 / 255, 0x1F / 255, 0x1A / 255, 1.0)
 local PANEL_BORDER_COLOUR = Vector4.new(0x2E / 255, 0x28 / 255, 0x20 / 255, 1.0)
 local DIVIDER_COLOURS = {
-    Vector4.new(0x74 / 255, 0x5D / 255, 0x39 / 255, 1.0),
-    Vector4.new(0x9A / 255, 0x7E / 255, 0x4E / 255, 1.0),
+    Vector4.new(0x12 / 255, 0x10 / 255, 0x0D / 255, 1.0),
+    Vector4.new(0x3D / 255, 0x31 / 255, 0x20 / 255, 1.0),
     Vector4.new(0x3D / 255, 0x31 / 255, 0x20 / 255, 1.0),
     Vector4.new(0x12 / 255, 0x10 / 255, 0x0D / 255, 1.0),
 }
@@ -131,15 +137,41 @@ local function descriptionLineCount(description, textWidth)
     return math.max(1, lineCount)
 end
 
+local function truncateText(value, font, width)
+    value = tostring(value or "")
+    local ok, measured = pcall(function() return font:GetStringWidth(value, false) end)
+    if not ok or measured <= width then return value, false end
+
+    local characters = {}
+    for character in value:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+        characters[#characters + 1] = character
+    end
+    while #characters > 0 do
+        table.remove(characters)
+        local shortened = table.concat(characters) .. "…"
+        local widthOk, shortenedWidth = pcall(function()
+            return font:GetStringWidth(shortened, false)
+        end)
+        if widthOk and shortenedWidth <= width then return shortened, true end
+    end
+    return "…", true
+end
+
+local function attachFullTextTooltip(state, target, parent, text)
+    local tooltip = AnchoredTooltip.attach(target, parent, text, state.modalParent)
+    if tooltip then addCleanup(state, function() tooltip:Destroy() end) end
+end
+
 local function rowTextLayout(setting, width, showDetails)
     local title = setting.definition.name or setting:getId()
-    local inlineWidth = math.max(1, width - CONTROL_WIDTH - CONTROL_RIGHT_INSET - 16)
-    local fullWidth = math.max(1, width - 20)
+    local inlineWidth = math.max(1,
+        width - CONTROL_WIDTH - TEXT_CONTROL_GAP - ROW_TEXT_INSET * 2)
+    local fullWidth = math.max(1, width - ROW_TEXT_INSET * 2)
     local descriptionLines = 0
     local controlBelow = setting.definition.type == "SLIDER"
     if setting.definition.description and showDetails then
         local inlineLines = descriptionLineCount(setting.definition.description, inlineWidth)
-        controlBelow = controlBelow or inlineLines >= 2
+        controlBelow = controlBelow or inlineLines >= 3
         if controlBelow then
             descriptionLines = descriptionLineCount(setting.definition.description, fullWidth)
         else
@@ -247,13 +279,14 @@ local function settingControlGap(definition)
 end
 
 local function compactRowHeight(setting)
+    if setting.definition.type == "CHECKBOX" then
+        return 28
+    end
     if setting.definition.type == "SLIDER" then
         return 25 + settingControlGap(setting.definition) + sliderControlHeight(setting.definition)
             + STACKED_ROW_BOTTOM_PADDING
     end
-    return setting.definition.type == "CHECKBOX"
-        and COMPACT_ROW_HEIGHT
-        or COMPACT_CONTROL_ROW_HEIGHT
+    return COMPACT_CONTROL_ROW_HEIGHT
 end
 
 local function settingRowHeight(setting, descriptionLines, controlBelow, showDetails)
@@ -278,13 +311,6 @@ local function addRowBackground(parent, state, index, y, width, height)
         state.currentRow.background = background
     end
     addCleanup(state, function() background:Destroy() end)
-
-    local divider = place(state, ui.Rectangle.new(parent), ROW_X, y + height - 1)
-    divider:SetSize(width, 1)
-    divider.colour = ROW_DIVIDER_COLOUR
-    divider.fill = true
-    divider.clickthrough = true
-    addCleanup(state, function() divider:Destroy() end)
 end
 
 local function settingTitleY(y, state, settingType)
@@ -318,12 +344,12 @@ local function renderSectionHeader(parent, section, y, width, state, options)
     bottomBorder.clickthrough = true
     addCleanup(state, function() bottomBorder:Destroy() end)
 
-    local textFont = options.small
-        and config.Font.MUSEO_SANS_13PT_REGULAR
-        or config.Font.MUSEO_SANS_15PT_REGULAR
-    local arrow = place(state, ui.Sprite.new(parent), 12,
-        y + math.floor((height - 12) / 2))
-    arrow:SetSize(12, 12)
+    local textFont = config.Font.MUSEO_SANS_13PT_REGULAR
+    local arrowSize = 10
+    local arrowX = ROW_X + ROW_TEXT_INSET
+    local arrow = place(state, ui.Sprite.new(parent), arrowX,
+        y + math.floor((height - arrowSize) / 2))
+    arrow:SetSize(arrowSize, arrowSize)
     arrow.spriteID = id.Sprite.RS3_ICON_EXPAND_AND_COLLAPSE_0
     arrow.rotationDegrees = isOpen and 90 or 0
     arrow.colour = SECTION_HEADER_TEXT
@@ -340,20 +366,26 @@ local function renderSectionHeader(parent, section, y, width, state, options)
     local countLabel
     if count then
         countLabel = addText(parent, state, count,
-            width - 12 - countWidth, y + math.floor((height - 14) / 2), countWidth, 14,
+            ROW_X + width - 8 - countWidth,
+            y + math.floor((height - 14) / 2), countWidth, 14,
             countFont.id, SECTION_HEADER_IDLE)
         countLabel.alignVertical = ui.AlignMode.CENTRE
         countLabel.clickthrough = true
     end
 
-    local titleX = options.hideArrow and 12 or 34
-    local titleHeight = options.small and 18 or 20
-    local titleWidth = math.max(1, width - titleX - countWidth - 20)
-    local label = addText(parent, state, section.name or section.id,
+    local titleX = options.hideArrow and ROW_X + ROW_TEXT_INSET
+        or arrowX + arrowSize + 8
+    local titleHeight = 18
+    local titleWidth = math.max(1, width - (titleX - ROW_X) - countWidth - 16)
+    local fullTitle = section.name or section.id
+    local visibleTitle, titleTruncated = truncateText(fullTitle, textFont, titleWidth)
+    local label = addText(parent, state, visibleTitle,
         titleX, y + math.floor((height - titleHeight) / 2),
         titleWidth, titleHeight,
         textFont.id, SECTION_HEADER_TEXT)
+    label.maxLines = 1
     label.clickthrough = true
+    if titleTruncated then attachFullTextTooltip(state, label, parent, fullTitle) end
 
     local function setHovered(hovered)
         local colour = hovered and SECTION_HEADER_HOVER or SECTION_HEADER_TEXT
@@ -393,6 +425,10 @@ local function renderSectionHeader(parent, section, y, width, state, options)
         width = width,
         countWidth = countWidth,
         titleHeight = titleHeight,
+        normalTitleX = arrowX + arrowSize + 8,
+        searchTitleX = ROW_X + ROW_TEXT_INSET,
+        fullTitle = fullTitle,
+        textFont = textFont,
     }
 end
 
@@ -406,26 +442,30 @@ end
 
 local function renderCheckbox(parent, setting, manager, y, width, state)
     local title, textWidth = rowTextLayout(setting, width, state.showDetails)
-    addText(
+    local titleFont = config.Font.MUSEO_SANS_13PT_REGULAR
+    local visibleTitle, titleTruncated = truncateText(title, titleFont, textWidth)
+    local titleLabel = addText(
         parent,
         state,
-        title,
-        ROW_X + 10,
+        visibleTitle,
+        ROW_X + ROW_TEXT_INSET,
         settingTitleY(y, state, "CHECKBOX"),
         textWidth,
         20,
-        config.Font.MUSEO_SANS_13PT_REGULAR.id,
+        titleFont.id,
         TITLE_COLOUR
     )
+    titleLabel.maxLines = 1
+    if titleTruncated then attachFullTextTooltip(state, titleLabel, parent, title) end
 
     local controlY = state.controlBelow
         and (y + 25 + state.descriptionLines * DESCRIPTION_LINE_HEIGHT + STACKED_CONTROL_GAP)
-        or (y + math.floor((state.rowHeight - 32) / 2))
+        or (y + math.floor((state.rowHeight - 21) / 2))
     local control = place(state, ui.Check.new(parent), ROW_X, controlY)
-    control:SetSize(math.max(0, width - CONTROL_RIGHT_INSET), 32)
+    control:SetSize(math.max(0, width - CONTROL_RIGHT_INSET), 21)
     control.stylesheetID = id.StyleSheet.CHECKBOX_DEFAULT_RIGHT_ALIGNED
     control.alignment = ui.CheckAlignMode.RIGHT
-    control.buttonSize = 20
+    control.buttonSize = 21
     control.value = setting:get()
 
     local hook = hookId(manager, setting)
@@ -444,7 +484,7 @@ local function renderCheckbox(parent, setting, manager, y, width, state)
             parent,
             state,
             setting.definition.description,
-            ROW_X + 10,
+            ROW_X + ROW_TEXT_INSET,
             y + 25,
             textWidth,
             state.descriptionLines * DESCRIPTION_LINE_HEIGHT,
@@ -473,6 +513,18 @@ local function renderDropdown(parent, setting, manager, y, controlX, controlWidt
     control.entryHeight = 24
     control:SetEntries(labels, selectedOptionIndex(options, setting:get()))
 
+    local valueTooltip = AnchoredTooltip.attach(control, parent, "", state.modalParent)
+    if valueTooltip then addCleanup(state, function() valueTooltip:Destroy() end) end
+    local function refreshValueTooltip(value)
+        if not valueTooltip then return end
+        local index = selectedOptionIndex(options, value)
+        local label = index and tostring(options[index].label) or ""
+        local font = config.Font.MUSEO_SANS_13PT_REGULAR
+        local ok, textWidth = pcall(function() return font:GetStringWidth(label, false) end)
+        valueTooltip:SetText(ok and textWidth > controlWidth - 28 and label or "")
+    end
+    refreshValueTooltip(setting:get())
+
     local hook = hookId(manager, setting)
     local event = ui.Hook.ONSELECTIONCHANGED
     control:Subscribe(event, hook, function(_, entryId, selectionType)
@@ -482,7 +534,10 @@ local function renderDropdown(parent, setting, manager, y, controlX, controlWidt
         end
     end)
     trackControl(state, control, event, hook)
-    local refresh = function() control:SetEntries(labels, selectedOptionIndex(options, setting:get())) end
+    local refresh = function()
+        control:SetEntries(labels, selectedOptionIndex(options, setting:get()))
+        refreshValueTooltip(setting:get())
+    end
     state.refreshers[#state.refreshers + 1] = refresh
     addCleanup(state, setting:subscribe(refresh))
 end
@@ -620,12 +675,13 @@ local function renderInput(parent, setting, manager, y, controlX, controlWidth, 
     local valueType = definition.valueType or "STRING"
     local control = place(state, ui.InputField.new(parent), controlX, y)
     control.stylesheetID = id.StyleSheet.INPUT_DEFAULT
-    control:SetSize(controlWidth, 32)
+    control:SetSize(controlWidth, INPUT_HEIGHT)
     control.content = tostring(setting:get())
     control.emptyText = definition.sensitive and "" or (definition.placeholder or "")
 
     local filter = valueType == "INT" and ui.InputFieldFilterMode.NUMERIC or ui.InputFieldFilterMode.NONE
     control:Setup(ui.TextContentVisibilityMode.VISIBLE, filter, definition.maxLength or 0)
+    pcall(function() control.contentMargin = ui.Margin.new(5, 3, 5, 0) end)
 
     local maskedGlyphs = {}
     local maskedPlaceholder
@@ -646,7 +702,7 @@ local function renderInput(parent, setting, manager, y, controlX, controlWidth, 
         end)
         if definition.placeholder then
             maskedPlaceholder = place(state, ui.Text.new(parent), controlX + 8, y)
-            maskedPlaceholder:SetSize(math.max(1, controlWidth - 16), 32)
+            maskedPlaceholder:SetSize(math.max(1, controlWidth - 16), INPUT_HEIGHT)
             maskedPlaceholder.font = config.Font.MUSEO_SANS_13PT_REGULAR.id
             maskedPlaceholder.colour = DESCRIPTION_COLOUR
             maskedPlaceholder.alignVertical = ui.AlignMode.CENTRE
@@ -660,7 +716,7 @@ local function renderInput(parent, setting, manager, y, controlX, controlWidth, 
     end
 
     local errorBorder = place(state, ui.Rectangle.new(parent), controlX - 1, y - 1)
-    errorBorder:SetSize(controlWidth + 2, 34)
+    errorBorder:SetSize(controlWidth + 2, INPUT_HEIGHT + 2)
     errorBorder.colour = Vector4.new(0.95, 0.16, 0.12, 1)
     errorBorder.fill = false
     errorBorder.clickthrough = true
@@ -672,14 +728,35 @@ local function renderInput(parent, setting, manager, y, controlX, controlWidth, 
     state.componentVisibility[errorBorder] = function()
         return not hasInputError
     end
+    local errorIcon = place(state, ui.Text.new(parent),
+        controlX + controlWidth - 18, y + math.floor((INPUT_HEIGHT - 12) / 2))
+    errorIcon:SetSize(12, 12)
+    errorIcon.font = config.Font.MUSEO_SANS_13PT_REGULAR.id
+    errorIcon.colour = Vector4.new(0.95, 0.16, 0.12, 1)
+    errorIcon.isShadowed = true
+    errorIcon.content = "!"
+    errorIcon.maxLines = 1
+    errorIcon.clickthrough = true
+    errorIcon.hidden = true
+    state.componentVisibility[errorIcon] = function()
+        return not hasInputError
+    end
+    addCleanup(state, function() errorIcon:Destroy() end)
+
     local tooltip
     if errorsEnabled then
-        tooltip = AnchoredTooltip.attach(control, parent, "")
+        tooltip = AnchoredTooltip.attach(control, parent, "", state.modalParent, {
+            placement = "top",
+            alignRight = true,
+            offset = 6,
+            singleLine = true,
+        })
         if tooltip then addCleanup(state, function() tooltip:Destroy() end) end
     end
     local function showError(message)
         hasInputError = errorsEnabled and message ~= nil
         errorBorder.hidden = not hasInputError
+        errorIcon.hidden = not hasInputError
         if tooltip then tooltip:SetText(message or "") end
     end
     local function updateMask(value)
@@ -700,7 +777,7 @@ local function renderInput(parent, setting, manager, y, controlX, controlWidth, 
             local glyph = maskedGlyphs[index]
             if glyph == nil then
                 glyph = ui.Text.new(parent)
-                glyph:SetSize(16, 32)
+                glyph:SetSize(16, INPUT_HEIGHT)
                 glyph.font = font.id
                 glyph.colour = Vector4.new(0.94, 0.94, 0.94, 1)
                 glyph.alignVertical = ui.AlignMode.CENTRE
@@ -722,7 +799,7 @@ local function renderInput(parent, setting, manager, y, controlX, controlWidth, 
 
     local hook = hookId(manager, setting)
     local event = ui.Hook.ONCONTENTCHANGED
-    control:Subscribe(event, hook, function(_, _, content)
+    control:Subscribe(event, hook, function(_, reason, content)
         if state.controlsLocked then return end
         -- Rebuilding an InputField may emit its current contents as a change
         -- event. That value is already validated and saved, so don't treat it
@@ -748,6 +825,15 @@ local function renderInput(parent, setting, manager, y, controlX, controlWidth, 
         if not valid then
             updateMask(content)
             showError(inputErrorMessage(definition, reason))
+            if reason == ui.InputFieldActionResult.SUBMIT
+                or reason == ui.InputFieldActionResult.SUBMIT_ON_FOCUS_LOSS
+                or reason == ui.InputFieldActionResult.SUBMIT_ON_ESCAPE then
+                control.content = tostring(setting:get())
+                updateMask(setting:get())
+                showError(nil)
+            elseif tooltip then
+                tooltip:Show()
+            end
             return
         end
 
@@ -757,6 +843,7 @@ local function renderInput(parent, setting, manager, y, controlX, controlWidth, 
             showError(inputErrorMessage(definition, result, true))
         else
             showError(nil)
+            if tooltip then tooltip:Hide() end
         end
     end)
     trackControl(state, control, event, hook)
@@ -771,8 +858,9 @@ local function renderInput(parent, setting, manager, y, controlX, controlWidth, 
 end
 
 local function renderColour(parent, setting, manager, y, controlX, controlWidth, state)
+    local swatchX = controlX + math.max(0, controlWidth - 21)
     local picker = ColourPicker.new(parent, state.modalParent, {
-        x = controlX,
+        x = swatchX,
         y = y,
         value = setting:get(),
         hook = hookId(manager, setting) .. "_picker",
@@ -784,8 +872,8 @@ local function renderColour(parent, setting, manager, y, controlX, controlWidth,
         onClose = function() setControlsLocked(state, false) end,
         onChange = function(value) return setting:set(value) end,
     })
-    place(state, picker.root, controlX, y)
-    picker.root:SetSize(32, 32)
+    place(state, picker.root, swatchX, y)
+    picker.root:SetSize(21, 21)
     state.interactiveControls[#state.interactiveControls + 1] = {
         component = picker.root,
         row = state.currentRow,
@@ -865,29 +953,37 @@ local function renderSetting(parent, setting, manager, index, y, width, state)
     end
 
     local controlX = controlBelow
-        and (ROW_X + 10)
+        and (ROW_X + ROW_TEXT_INSET)
         or (ROW_X + width - CONTROL_WIDTH - CONTROL_RIGHT_INSET)
+    local controlHeight = definition.type == "INPUT" and INPUT_HEIGHT or 32
     local controlY = controlBelow
         and (y + 25 + descriptionLines * DESCRIPTION_LINE_HEIGHT + settingControlGap(definition))
-        or (y + math.floor((rowHeight - 32) / 2))
-    local controlWidth = controlBelow and math.max(1, width - 20) or CONTROL_WIDTH
-    addText(
+        or (y + math.floor((rowHeight - controlHeight) / 2))
+    if definition.type == "COLOUR" and not controlBelow then
+        controlY = y + math.floor((rowHeight - 21) / 2)
+    end
+    local controlWidth = controlBelow and math.max(1, width - ROW_TEXT_INSET * 2) or CONTROL_WIDTH
+    local titleFont = config.Font.MUSEO_SANS_13PT_REGULAR
+    local visibleTitle, titleTruncated = truncateText(title, titleFont, textWidth)
+    local titleLabel = addText(
         parent,
         state,
-        title,
-        ROW_X + 10,
+        visibleTitle,
+        ROW_X + ROW_TEXT_INSET,
         settingTitleY(y, state, definition.type),
         textWidth,
         20,
-        config.Font.MUSEO_SANS_13PT_REGULAR.id,
+        titleFont.id,
         TITLE_COLOUR
     )
+    titleLabel.maxLines = 1
+    if titleTruncated then attachFullTextTooltip(state, titleLabel, parent, title) end
     if definition.description and state.showDetails then
         addText(
             parent,
             state,
             definition.description,
-            ROW_X + 10,
+            ROW_X + ROW_TEXT_INSET,
             y + 25,
             textWidth,
             descriptionLines * DESCRIPTION_LINE_HEIGHT,
@@ -981,6 +1077,9 @@ local function measureContentHeight(entries, width, showDetails, searchTerm, man
 end
 
 local function measureFullContentHeight(entries, width, showDetails, manager)
+    if manager.sectionLayout == "TABBED" then
+        return measureContentHeight(entries, width, showDetails, "", manager)
+    end
     local y = 0
     local hideGeneralHeader = manager.sectionLayout == "ACCORDION"
         and hasOnlyGeneralSection(entries)
@@ -1434,27 +1533,36 @@ end
 local function addSettingsToolbar(parent, manager, state, onDetailsToggle)
     if state.compactMode then return end
 
-    local detailsWidth = 26
-    local searchWidth = math.max(100, state.parentWidth - detailsWidth - 28)
+    local detailsWidth = 28
+    local searchWidth = math.max(100,
+        state.parentWidth - OUTER_PADDING * 2 - detailsWidth - 6)
     local search = ui.InputField.new(parent)
-    search:SetPos(10, 0)
-    search:SetSize(searchWidth, 29)
+    search:SetPos(OUTER_PADDING, OUTER_PADDING)
+    search:SetSize(searchWidth, 28)
     search.stylesheetID = id.StyleSheet.INPUT_DEFAULT
     search.content = manager._searchTerm or ""
     search.emptyText = state.locale.searchSettings
     search:Setup(ui.TextContentVisibilityMode.VISIBLE, ui.InputFieldFilterMode.NONE, 0)
+    pcall(function() search.contentMargin = ui.Margin.new(28, 3, 8, 0) end)
+    local icon = ui.Sprite.new(parent)
+    icon:SetPos(OUTER_PADDING + 8, OUTER_PADDING + 7)
+    icon:SetSize(13, 13)
+    icon.spriteID = id.Sprite.RS3_WORLDMAP_ICON_SEARCH
+    icon.clickthrough = true
+    addCleanup(state, function() icon:Destroy() end)
     local searchHook = "configlib_" .. manager.id .. "_settings_search"
     search:Subscribe(ui.Hook.ONCONTENTCHANGED, searchHook, function(_, _, content)
         manager._searchTerm = content or ""
         state.applyFilters()
     end)
+    state.searchField = search
     trackControl(state, search, ui.Hook.ONCONTENTCHANGED, searchHook)
 
-    for index, colour in ipairs(DIVIDER_COLOURS) do
+    for index = 1, 2 do
         local divider = ui.Rectangle.new(parent)
         divider:SetPos(DIVIDER_X, DIVIDER_Y + index - 1)
-        divider:SetSize(DIVIDER_WIDTH, 1)
-        divider.colour = colour
+        divider:SetSize(math.max(1, state.parentWidth - OUTER_PADDING * 2), 1)
+        divider.colour = DIVIDER_COLOURS[index]
         divider.fill = true
         addCleanup(state, function() divider:Destroy() end)
     end
@@ -1467,20 +1575,20 @@ local function addSettingsToolbar(parent, manager, state, onDetailsToggle)
         and state.locale.hideDescriptionsTooltip
         or state.locale.showDescriptionsTooltip
     local detailsButton = addHeaderButton(parent, state, "",
-        state.parentWidth - detailsWidth, 2, detailsWidth,
+        state.parentWidth - OUTER_PADDING - detailsWidth, OUTER_PADDING, detailsWidth,
         "configlib_" .. manager.id .. "_toolbar_details", detailsAction,
-        26, "icon_less_details_28", "icon_less_details_active_28",
+        28, "icon_less_details_28", "icon_less_details_active_28",
         detailsTooltip)
 end
 
 local function addScrollbar(parent, manager, state)
-    state.scrollbarX = state.parentWidth - 16
+    state.scrollbarX = state.parentWidth - OUTER_PADDING - 10 + SCROLLBAR_VISUAL_OFFSET
     state.scroll = NativeScroll.new(parent, {
         x = 0,
         y = state.contentStartY,
-        width = state.width,
+        width = state.scrollWidth,
         height = state.viewportHeight,
-        contentWidth = state.width,
+        contentWidth = state.scrollWidth,
         barX = state.scrollbarX,
         -- Keep the scrollbar visible whenever the fully expanded content needs
         -- it. Otherwise collapsing a section would hide the bar while its
@@ -1501,40 +1609,34 @@ local function addSectionTabs(parent, manager, state, entries, options)
     if #sections <= 1 then return end
 
     local topY = state.compactMode and (options.y or 0) or TAB_TOP_Y
+    local tabAreaWidth = math.max(0, state.parentWidth - OUTER_PADDING * 2)
     local background = ui.Rectangle.new(parent)
-    background:SetPos(0, topY)
-    background:SetSize(state.parentWidth, TAB_BAR_HEIGHT)
+    background:SetPos(ROW_X, topY)
+    background:SetSize(tabAreaWidth, TAB_BAR_HEIGHT - 2)
     background.colour = SECTION_HEADER_COLOUR
     background.fill = true
     background.clickthrough = true
 
     local topBorder = ui.Rectangle.new(parent)
-    topBorder:SetPos(0, topY)
-    topBorder:SetSize(state.parentWidth, 1)
+    topBorder:SetPos(ROW_X, topY)
+    topBorder:SetSize(tabAreaWidth, 1)
     topBorder.colour = SECTION_HEADER_TOP_BORDER
     topBorder.fill = true
     topBorder.clickthrough = true
 
-    local bottomBorder = ui.Rectangle.new(parent)
-    bottomBorder:SetPos(0, topY + TAB_BAR_HEIGHT - 1)
-    bottomBorder:SetSize(state.parentWidth, 1)
-    bottomBorder.colour = SECTION_HEADER_BOTTOM_BORDER
-    bottomBorder.fill = true
-    bottomBorder.clickthrough = true
-
     local viewport = ui.Layer.new(parent)
-    viewport:SetPos(0, topY + 1)
-    viewport:SetSize(state.parentWidth, TAB_LABEL_HEIGHT)
+    viewport:SetPos(ROW_X, topY + 1)
+    viewport:SetSize(tabAreaWidth, TAB_LABEL_HEIGHT)
     local content = ui.Layer.new(viewport)
-    content:SetSize(state.parentWidth, TAB_LABEL_HEIGHT)
+    content:SetSize(tabAreaWidth, TAB_LABEL_HEIGHT)
 
     local font = config.Font.MUSEO_SANS_13PT_REGULAR
     local tabWidth = {}
     local totalWidth = 0
     for index, section in ipairs(sections) do
         local label = section.name or section.id
-        tabWidth[index] = math.max(56, font:GetStringWidth(label, false) + 28)
-        totalWidth = totalWidth + tabWidth[index]
+        tabWidth[index] = math.min(120, math.max(56, font:GetStringWidth(label, false) + 18))
+        totalWidth = totalWidth + tabWidth[index] + (index > 1 and 8 or 0)
     end
 
     local tabs = {}
@@ -1544,31 +1646,30 @@ local function addSectionTabs(parent, manager, state, entries, options)
         local button = ui.Rectangle.new(content)
         button:SetPos(x, 0)
         button:SetSize(width, TAB_LABEL_HEIGHT)
-        button.fill = true
+        button.fill = false
         button.clickthrough = false
 
         local label = ui.Text.new(content)
-        label:SetPos(x + 14, 0)
-        label:SetSize(width - 28, TAB_LABEL_HEIGHT)
+        label:SetPos(x + 9, 0)
+        label:SetSize(width - 18, TAB_LABEL_HEIGHT)
         label.font = font.id
         label.isShadowed = true
         label.alignHorizontal = ui.AlignMode.CENTRE
         label.alignVertical = ui.AlignMode.CENTRE
-        label.content = section.name or section.id
+        local fullLabel = section.name or section.id
+        label.content = truncateText(fullLabel, font, math.min(102, width - 18))
+        label.maxLines = 1
         label.clickthrough = true
-
-        local underline = ui.Rectangle.new(content)
-        underline:SetPos(x, TAB_LABEL_HEIGHT - 2)
-        underline:SetSize(width, 2)
-        underline.colour = SECTION_HEADER_TEXT
-        underline.fill = true
-        underline.clickthrough = true
+        if label.content ~= fullLabel then
+            attachFullTextTooltip(state, label, content, fullLabel)
+        end
 
         local tab = {
             section = section,
             button = button,
             label = label,
-            underline = underline,
+            x = x,
+            width = width,
             hovered = false,
         }
         tabs[#tabs + 1] = tab
@@ -1595,20 +1696,57 @@ local function addSectionTabs(parent, manager, state, entries, options)
             pcall(function() button:Unsubscribe(ui.Hook.ONMOUSELEAVE, hook .. "_leave") end)
             pcall(function() button:Destroy() end)
             pcall(function() label:Destroy() end)
-            pcall(function() underline:Destroy() end)
         end)
-        x = x + width
+        x = x + width + 8
     end
-    content:SetSize(math.max(state.parentWidth, totalWidth), TAB_LABEL_HEIGHT)
-    viewport:SetScrollSize(math.max(state.parentWidth, totalWidth), TAB_LABEL_HEIGHT)
+    content:SetSize(math.max(tabAreaWidth, totalWidth), TAB_LABEL_HEIGHT)
+    viewport:SetScrollSize(math.max(tabAreaWidth, totalWidth), TAB_LABEL_HEIGHT)
+
+    -- Draw the continuous strip above the tab components so inactive tab
+    -- backgrounds cannot cover it. The active colour is a separate overlay.
+    local bottomBorder = ui.Rectangle.new(parent)
+    bottomBorder:SetPos(ROW_X, topY + TAB_LABEL_HEIGHT - 1)
+    bottomBorder:SetSize(tabAreaWidth, 2)
+    bottomBorder.colour = SECTION_HEADER_BOTTOM_BORDER
+    bottomBorder.fill = true
+    bottomBorder.clickthrough = true
+
+    local activeUnderline = ui.Rectangle.new(parent)
+    activeUnderline:SetPos(ROW_X, topY + TAB_LABEL_HEIGHT - 1)
+    activeUnderline:SetSize(0, 2)
+    activeUnderline.colour = SECTION_HEADER_TEXT
+    activeUnderline.fill = true
+    activeUnderline.clickthrough = true
+
+    local function updateActiveUnderline()
+        activeUnderline.hidden = true
+        if not state.tabsVisible then return end
+        local scrollX = viewport.scrollX or 0
+        for _, tab in ipairs(tabs) do
+            if manager._selectedSectionId == tab.section.id then
+                local left = tab.x - scrollX
+                local right = left + tab.width
+                local visibleLeft = math.max(0, left)
+                local visibleRight = math.min(tabAreaWidth, right)
+                if visibleRight > visibleLeft then
+                    activeUnderline:SetPos(ROW_X + visibleLeft,
+                        topY + TAB_LABEL_HEIGHT - 1)
+                    activeUnderline:SetSize(visibleRight - visibleLeft, 2)
+                    activeUnderline.hidden = false
+                end
+                return
+            end
+        end
+    end
 
     local scrollHook = "configlib_" .. manager.id .. "_tabs_scroll"
     local function scrollTabs(_, delta)
         local oldPosition = viewport.scrollX or 0
-        local maxPosition = math.max(0, totalWidth - state.parentWidth)
+        local maxPosition = math.max(0, totalWidth - tabAreaWidth)
         local nextPosition = math.max(0, math.min(maxPosition, oldPosition + delta * 48))
         if nextPosition == oldPosition then return true end
         viewport:SetScrollPos(nextPosition, 0)
+        if state.updateTabs then state.updateTabs() end
         return false
     end
     viewport:Subscribe(ui.Hook.ONSCROLLWHEEL, scrollHook, scrollTabs)
@@ -1621,17 +1759,21 @@ local function addSectionTabs(parent, manager, state, entries, options)
     addCleanup(state, function() background:Destroy() end)
     addCleanup(state, function() topBorder:Destroy() end)
     addCleanup(state, function() bottomBorder:Destroy() end)
+    addCleanup(state, function() activeUnderline:Destroy() end)
 
     state.tabs = tabs
-    state.tabBarComponents = { background, topBorder, bottomBorder, viewport }
+    state.tabBarComponents = {
+        background, topBorder, viewport, bottomBorder, activeUnderline,
+    }
     state.updateTabs = function()
         for _, tab in ipairs(tabs) do
             local active = manager._selectedSectionId == tab.section.id
+            tab.button.fill = active
             tab.button.colour = active and PANEL_BACKGROUND_COLOUR or SECTION_HEADER_COLOUR
             tab.label.colour = active and SECTION_HEADER_TEXT
                 or (tab.hovered and SECTION_HEADER_HOVER or SECTION_HEADER_IDLE)
-            tab.underline.hidden = not active
         end
+        updateActiveUnderline()
     end
     state.updateTabs()
 end
@@ -1662,6 +1804,7 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
         interactiveControls = {},
         refreshers = {},
         componentVisibility = {},
+        arrowAnimations = {},
         rows = {},
         locale = Localization.get(),
         compactMode = manager._compactMode,
@@ -1683,38 +1826,56 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
 
     state.parentWidth = parent.width or 420
     state.parentHeight = parent.height or 300
+
+    state.animateArrow = function(arrow, targetRotation)
+        local eventApi = type(Event) == "table" and Event.Draw or nil
+        if eventApi == nil then
+            arrow.rotationDegrees = targetRotation
+            return
+        end
+        local previousHook = state.arrowAnimations[arrow]
+        if previousHook then pcall(function() eventApi.Unsubscribe(previousHook) end) end
+
+        arrowAnimationSequence = arrowAnimationSequence + 1
+        local hook = "configlib_arrow_" .. tostring(arrowAnimationSequence)
+        local startRotation = arrow.rotationDegrees or 0
+        local elapsed = 0
+        local ok = pcall(function()
+            eventApi.Subscribe(hook, function(event)
+                elapsed = elapsed + ((event and event.timeDeltaSecs) or 0.016) * 1000
+                local progress = math.min(1, elapsed / 150)
+                local eased = progress * progress * (3 - 2 * progress)
+                arrow.rotationDegrees = startRotation
+                    + (targetRotation - startRotation) * eased
+                if progress >= 1 then
+                    pcall(function() eventApi.Unsubscribe(hook) end)
+                    state.arrowAnimations[arrow] = nil
+                end
+            end)
+        end)
+        if ok then
+            state.arrowAnimations[arrow] = hook
+            addCleanup(state, function()
+                pcall(function() eventApi.Unsubscribe(hook) end)
+            end)
+        else
+            arrow.rotationDegrees = targetRotation
+        end
+    end
     state.tabsVisible = state.hasTabs and not state.isSearching
     local compactTop = options.y or 0
     state.contentStartY = state.tabsVisible
-        and (state.compactMode and compactTop + TAB_BAR_HEIGHT or TAB_TOP_Y + TAB_BAR_HEIGHT)
+        and (state.compactMode and compactTop + TAB_BAR_HEIGHT + BLOCK_GAP
+            or TAB_TOP_Y + TAB_BAR_HEIGHT + BLOCK_GAP)
         or (state.compactMode and compactTop or HEADER_HEIGHT)
     state.viewportHeight = math.max(0, state.parentHeight - state.contentStartY)
-    state.width = state.parentWidth
-    local contentHeight = measureContentHeight(
-        entries,
-        state.width,
-        state.showDetails,
-        manager._searchTerm,
-        manager
-    )
-    local fullContentHeight = measureFullContentHeight(
-        entries, state.width, state.showDetails, manager)
-    local showScrollbar = manager.alwaysShowScrollbar
-        or math.max(contentHeight, fullContentHeight) > state.viewportHeight
-    state.reserveScrollbar = showScrollbar
-    if showScrollbar then
-        state.width = math.max(0, state.width - SCROLLBAR_GUTTER)
-        -- The narrower viewport can add wrapped description lines, so size the
-        -- scroll content against the final width used by the rendered rows.
-        contentHeight = measureContentHeight(
-            entries,
-            state.width,
-            state.showDetails,
-            manager._searchTerm,
-            manager
-        )
-    end
-    addSettingsPanel(parent, state, state.compactMode and compactTop or DIVIDER_Y + 4)
+    state.width = math.max(0, state.parentWidth - OUTER_PADDING * 2)
+    state.scrollWidth = state.parentWidth
+    state.reserveScrollbar = true
+    state.width = math.max(0, state.width - SCROLLBAR_GUTTER)
+    state.scrollWidth = math.max(0,
+        state.parentWidth - OUTER_PADDING - 10 - SCROLLBAR_GAP)
+    addSettingsPanel(parent, state, state.compactMode and compactTop or state.contentStartY)
     addScrollbar(parent, manager, state)
 
     local y = 0
@@ -1771,30 +1932,37 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
         end
     end
 
-    local emptyState = ui.Text.new(parent)
-    emptyState:SetPos(0, state.contentStartY)
-    emptyState:SetSize(state.width, state.viewportHeight)
-    emptyState.font = config.Font.MUSEO_SANS_13PT_REGULAR.id
-    emptyState.colour = DESCRIPTION_COLOUR
-    emptyState.isShadowed = true
-    emptyState.alignHorizontal = ui.AlignMode.CENTRE
-    emptyState.alignVertical = ui.AlignMode.CENTRE
-    emptyState.clickthrough = true
-    emptyState.hidden = true
-    addCleanup(state, function() emptyState:Destroy() end)
+    local emptyMessage = ui.Text.new(parent)
+    emptyMessage:SetPos(ROW_X, state.contentStartY)
+    emptyMessage:SetSize(state.width, 18)
+    emptyMessage.font = config.Font.MUSEO_SANS_13PT_REGULAR.id
+    emptyMessage.colour = DESCRIPTION_COLOUR
+    emptyMessage.isShadowed = true
+    emptyMessage.alignHorizontal = ui.AlignMode.CENTRE
+    emptyMessage.clickthrough = true
+    emptyMessage.hidden = true
+    addCleanup(state, function() emptyMessage:Destroy() end)
+
+    local clearSearchButton = FancyButton.new(parent, state.locale.clearSearch, function()
+        manager._searchTerm = ""
+        if state.searchField then state.searchField.content = "" end
+        state.applyFilters()
+    end, { width = 150 })
+    clearSearchButton.root.hidden = true
+    addCleanup(state, function() clearSearchButton:Destroy() end)
 
     state.updateViewport = function()
         local searching = (manager._searchTerm or "") ~= ""
         state.isSearching = searching
         state.tabsVisible = state.hasTabs and not searching
         local nextTop = state.tabsVisible
-            and (state.compactMode and compactTop + TAB_BAR_HEIGHT or TAB_TOP_Y + TAB_BAR_HEIGHT)
+        and (state.compactMode and compactTop + TAB_BAR_HEIGHT + BLOCK_GAP
+            or TAB_TOP_Y + TAB_BAR_HEIGHT + BLOCK_GAP)
             or (state.compactMode and compactTop or HEADER_HEIGHT)
         state.contentStartY = nextTop
         state.viewportHeight = math.max(0, state.parentHeight - nextTop)
         state.scroll:SetViewport(nextTop, state.viewportHeight)
-        emptyState:SetPos(0, nextTop)
-        emptyState:SetSize(state.width, state.viewportHeight)
+        emptyMessage:SetSize(state.width, 18)
         for _, component in ipairs(state.tabBarComponents or {}) do
             component.hidden = not state.tabsVisible
         end
@@ -1833,12 +2001,21 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
                 if row.headerVisual then
                     local open = isSearching or not row.section.collapsed
                     local visual = row.headerVisual
-                    local titleX = isSearching and 12 or 34
+                    local titleX = isSearching and visual.searchTitleX or visual.normalTitleX
                     visual.arrow.hidden = isSearching
-                    visual.arrow.rotationDegrees = open and 90 or 0
+                    if isSearching then
+                        visual.arrow.rotationDegrees = open and 90 or 0
+                    else
+                        state.animateArrow(visual.arrow, open and 90 or 0)
+                    end
                     visual.label:SetSize(
                         math.max(1, visual.width - titleX - visual.countWidth - 20),
                         visual.titleHeight
+                    )
+                    visual.label.content = truncateText(
+                        visual.fullTitle,
+                        visual.textFont,
+                        math.max(1, visual.width - titleX - visual.countWidth - 20)
                     )
                     local labelPosition = row.localPositions[visual.label]
                     labelPosition.x = titleX
@@ -1880,8 +2057,17 @@ function SettingsUI.render(parent, manager, options, onModeChange, onClose)
             end
         end
 
-        emptyState.content = string.format(state.locale.noSettingsFound, searchTerm)
-        emptyState.hidden = searchTerm == "" or visibleIndex > 0
+        local noResults = isSearching and visibleIndex == 0
+        local emptyStateHeight = 18 + 8 + 27
+        local messageY = state.contentStartY
+            + math.floor((state.viewportHeight - emptyStateHeight) / 2)
+        emptyMessage.content = string.format(state.locale.noSettingsFound, searchTerm)
+        emptyMessage:SetPos(ROW_X, messageY)
+        emptyMessage.hidden = not noResults
+        clearSearchButton.root:SetPos(
+            ROW_X + math.floor((state.width - 150) / 2), messageY + 26)
+        clearSearchButton.root.hidden = not noResults
+        state.scroll:SetAlwaysShow(true)
         state.scroll:SetContentHeight(rowY)
         if state.updateTabs then state.updateTabs() end
     end

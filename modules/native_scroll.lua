@@ -81,7 +81,7 @@ function NativeScroll.new(parent, options)
         if self.dragStart then return end
         self.thumbDrag:SetPos(self.barX, self.y + ARROW_SIZE + self.thumbY)
         self.thumbDrag:SetSize(BAR_WIDTH, self.thumbHeight)
-        self.thumbDrag.hidden = not self.visible
+        self.thumbDrag.hidden = not self.visible or maxScroll() <= 0
     end
 
     function self:SetScrollPosition(position)
@@ -111,12 +111,14 @@ function NativeScroll.new(parent, options)
             math.min(MIN_THUMB_HEIGHT, self.trackHeight),
             self.trackHeight
         )
+        local canScroll = maxScroll() > 0
         self.track:SetPos(self.barX, self.y + ARROW_SIZE)
         self.track:SetSize(BAR_WIDTH, self.trackHeight)
         self.trackCentre:SetSize(BAR_WIDTH, math.max(1, self.trackHeight - END_SIZE * 2))
         self.trackBottom:SetPos(0, -END_SIZE, 0, 1.0)
         self.trackBottom:SetSize(BAR_WIDTH, END_SIZE)
         self.thumb:SetSize(BAR_WIDTH, self.thumbHeight)
+        self.thumb.hidden = not canScroll
         self.thumbCentre:SetSize(BAR_WIDTH, math.max(1, self.thumbHeight - END_SIZE * 2))
         self.thumbBottom:SetPos(0, -END_SIZE, 0, 1.0)
         self.thumbBottom:SetSize(BAR_WIDTH, END_SIZE)
@@ -127,6 +129,9 @@ function NativeScroll.new(parent, options)
         self.upArrow.hidden = not self.visible
         self.downArrow.hidden = not self.visible
         self.track.hidden = not self.visible
+        self.upArrow.clickthrough = not canScroll
+        self.downArrow.clickthrough = not canScroll
+        self.track.clickthrough = not canScroll
         self:SetScrollPosition(self.scrollY)
     end
 
@@ -138,7 +143,13 @@ function NativeScroll.new(parent, options)
         self:SetContentHeight(self.contentHeight)
     end
 
+    function self:SetAlwaysShow(alwaysShow)
+        self.alwaysShow = alwaysShow == true
+        self:SetContentHeight(self.contentHeight)
+    end
+
     local function onWheel(_, delta)
+        if maxScroll() <= 0 then return true end
         if self:ScrollBy(delta * self.scrollStep) then return false end
         return true
     end
@@ -150,14 +161,17 @@ function NativeScroll.new(parent, options)
     subscribe(self.thumbDrag, ui.Hook.ONSCROLLWHEEL, "thumb_wheel", onWheel)
 
     subscribe(self.upArrow, ui.Hook.ONCLICK, "up_click", function()
+        if maxScroll() <= 0 then return true end
         self:ScrollBy(-ARROW_STEP)
         return false
     end)
     subscribe(self.downArrow, ui.Hook.ONCLICK, "down_click", function()
+        if maxScroll() <= 0 then return true end
         self:ScrollBy(ARROW_STEP)
         return false
     end)
     subscribe(self.track, ui.Hook.ONCLICK, "track_click", function(_, _, clickY)
+        if maxScroll() <= 0 then return true end
         if self.thumbDrag.isMouseOver
             or (clickY >= self.thumbY and clickY <= self.thumbY + self.thumbHeight) then
             return false
@@ -170,10 +184,12 @@ function NativeScroll.new(parent, options)
         return false
     end)
     subscribe(self.upArrow, ui.Hook.ONHOLD, "up_hold", function()
+        if maxScroll() <= 0 then return true end
         self:ScrollBy(-ARROW_STEP)
         return false
     end)
     subscribe(self.downArrow, ui.Hook.ONHOLD, "down_hold", function()
+        if maxScroll() <= 0 then return true end
         self:ScrollBy(ARROW_STEP)
         return false
     end)
