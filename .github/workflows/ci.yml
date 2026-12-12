@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Lua tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lua 5.4
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes lua5.4
+      - name: Run tests
+        run: |
+          lua5.4 tests/config_test.lua
+          lua5.4 tests/example_usage_test.lua
+
+  style:
+    name: Lua style
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install StyLua
+        uses: JohnnyMorganz/stylua-action@v5
+        with:
+          token: ${{ github.token }}
+          version: 2.6.0
+          args: false
+      - name: Check changed Lua files
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git diff --name-only -z --diff-filter=ACMR "origin/${BASE_REF}...HEAD" -- '*.lua' > "$RUNNER_TEMP/changed-lua-files"
+          if [[ ! -s "$RUNNER_TEMP/changed-lua-files" ]]; then
+            echo "No Lua files changed."
+            exit 0
+          fi
+
+          while IFS= read -r -d '' file; do
+            stylua --check "$file"
+          done < "$RUNNER_TEMP/changed-lua-files"
+
+  syntax:
+    name: Lua syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lua 5.4
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes lua5.4
+      - name: Compile-check Lua source files
+        run: |
+          find . -type f -name '*.lua' -not -path './.git/*' -print0 \
+            | xargs -0 -r -n 1 luac5.4 -p

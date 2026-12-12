@@ -1,0 +1,40 @@
+name: Bug report
+description: Report a problem with ConfigManager Library.
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please include enough detail to reproduce the problem.
+  - type: input
+    id: version
+    attributes:
+      label: Library version or commit
+      placeholder: e.g. v1.0.0 or commit hash
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: What did you do before the problem appeared?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Add relevant client logs, screenshots, or a short Lua example.
+      render: text
